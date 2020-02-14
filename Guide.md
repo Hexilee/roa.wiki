@@ -48,7 +48,7 @@ Now, let's add `serde` to our dependencies:
 serde = { version = "1", features = ["derive"] }
 ```
 
-Then define a DTO type `User` and transfer its instance to json.
+Then define a DTO type `User` and transfer its instance in json.
 
 ```rust
 use roa::core::App;
