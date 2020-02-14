@@ -9,7 +9,7 @@ Like koajs, middleware suspends and passes control to "downstream" by invoking `
 The following example responds with "Hello World", however first the request flows through the x-response-time and logging middleware to mark when the request started, then continue to yield control through the response middleware. When a middleware invokes next() the function suspends and passes control to the next middleware defined.
 After there are no more middleware to execute downstream, the stack will unwind and each middleware is resumed to perform its upstream behaviour.
 
-```rust,no_run
+```rust
 use roa::core::App;
 use roa::preload::*;
 use log::info;
@@ -159,7 +159,7 @@ is_middleware(Logger);
 
 You can catch or straightly throw out an error returned by next.
 
-```rust,no_run
+```rust
 use roa::core::{App, throw, StatusCode};
 use async_std::task::spawn;
 use log::info;
@@ -197,8 +197,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 App has an error_handler to handle error thrown by the top middleware.
 This is the error_handler:
 
-```rust,no_run
-use roa_core::{Context, Error, Result, Model, ErrorKind};
+```rust
+use roa::core::{Context, Error, Result, Model, ErrorKind};
 pub async fn error_handler<M: Model>(context: Context<M>, err: Error) -> Result {
     // set status code to err.status_code.
     context.resp_mut().await.status = err.status_code;
@@ -217,9 +217,166 @@ pub async fn error_handler<M: Model>(context: Context<M>, err: Error) -> Result 
 ```
 
 Errors thrown by this error_handler will be handled by hyper.
+
 ### Context
+
+A structure to pass response, request and other data between middlewares.
+
+Type of the first parameter in a middleware.
+
+- **Example**
+
+```rust
+use roa::core::App;
+use log::info;
+use async_std::fs::File;
+
+#[async_std::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let server = App::new(())
+        .gate_fn(|ctx, next| async move {
+            info!("{} {}", ctx.method().await, ctx.uri().await);
+            next().await
+        })
+        .end(|ctx| async move {
+            ctx.resp_mut().await.write(File::open("assets/welcome.html").await?);
+            Ok(())
+        })
+        .listen("127.0.0.1:8000", |addr| {
+            info!("Server is listening on {}", addr)
+        })?;
+    server.await;
+    Ok(())
+}
+```
+
+There are too many build-in methods and extensions in `Context`, however, only the data passing will be talked about in this section.
+
 #### Storage
+
+There is a scoped storage in `Context`.
+
+```rust
+use roa::core::App;
+use async_std::task::spawn;
+use http::{StatusCode, Method};
+
+struct Symbol;
+struct AnotherSymbol;
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let (addr, server) = App::new(())
+        .gate_fn(|ctx, next| async move {
+            ctx.store::<Symbol>("id", "1".to_owned()).await;
+            next().await
+        })
+        .end(|ctx| async move {
+            assert_eq!(1, ctx.load::<Symbol>("id").await.unwrap().parse::<i32>()?);
+            assert!(ctx.load::<AnotherSymbol>("id").await.is_none());
+            Ok(())
+        })
+        .run_local()?;
+    spawn(server);
+    let resp = reqwest::get(&format!("http://{}/path", addr)).await?;
+    assert_eq!(StatusCode::OK, resp.status());
+    Ok(())
+}
+```
+
+Each type has a namespace to store and load key-value pair in storage, you can define a type as a unique symbol, others cannot access this namespace without this symbol.
+
+This storage can only be used to store string key-value pair, like query pairs, router parameters, and parsed headers. 
+
 #### State 
+
+If you want to pass rust objects between middleware, you can use state.
+
+```rust
+use roa::core::{App, Model};
+use log::info;
+use async_std::task::spawn;
+use http::StatusCode;
+
+// define custom model
+struct AppModel {
+    default_id: u64,
+}
+
+// define custom state
+struct AppState {
+    id: u64,
+}
+
+impl AppModel {
+    fn new() -> Self {
+        Self {
+            default_id: 0,
+        }
+    }
+}
+
+// implement Model for custom model
+impl Model for AppModel {
+    type State = AppState;
+    fn new_state(&self) -> Self::State {
+        AppState {
+            id: self.default_id,
+        }
+    }
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // construct a new model and pass it to App.
+    let (addr, server) = App::new(AppModel::new())
+        .gate_fn(|ctx, next| async move {
+            ctx.state_mut().await.id = 1;
+            next().await
+        })
+        .end(|ctx| async move {
+            let id = ctx.state().await.id;
+            assert_eq!(1, id);
+            Ok(())
+        })
+        .run_local()?;
+    spawn(server);
+    let resp = reqwest::get(&format!("http://{}", addr)).await?;
+    assert_eq!(StatusCode::OK, resp.status());
+    Ok(())
+}
+```
+
+Each time a new context would be constructed, the `app.model.new_state` will be invoked to generate new state and pass it by context.
+
+You can use `Context::state()` to get a immutable reference or `Context::state_mut()` to get a 
+
+`Model` and `State` are both `()` by default, you can define custom model and state type by implement trait `Model` for your model.
+
+- **constraint**
+
+You can constrain type of `State` in a common approach middleware. 
+
+```rust
+use roa::core::{Context, State, Result, async_trait};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+
+#[async_trait]
+trait Cache {
+    async fn store<B: Serialize>(&self, object: &B) -> Result;
+    
+    async fn load<B: DeserializeOwned>(&self, id: usize) -> Result<Option<B>>;
+}
+
+async fn cache_task<S>(ctx: Context<S>, next: Next) -> Result 
+where S: State + Cache
+{
+    // do some job
+    unimplemented!()
+}
+```
+
 ### Body
 #### File
 #### JSON
