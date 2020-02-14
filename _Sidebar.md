@@ -2,6 +2,7 @@
 ## [Cookbook](https://github.com/Hexilee/roa/wiki/Cookbook)
 * [Middleware](#middleware)
   * [Cascading](#cascading)
+  * [Kinds of Middlewares](#kinds-of-middlewares)
   * [Error Handling](#error-handling)
 * [Context](#context)
   * [Storage](#storage)
