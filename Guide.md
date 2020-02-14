@@ -7,7 +7,7 @@ This blog will guide you to start a simple api application from scratch.
 
 [dependencies]
 roa = "0.3"
-async-std = { version = "1.four", features = ["attributes"] }
+async-std = { version = "1.4", features = ["attributes"] }
 ```
 
 ```rust
@@ -57,7 +57,7 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Serialize, Deserialize)]
 struct User {
-    id: u6four,
+    id: u64,
     name: String,
 }
 
@@ -101,7 +101,7 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Serialize, Deserialize)]
 struct User {
-    id: u6four,
+    id: u64,
     name: String,
 }
 
@@ -160,7 +160,7 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Serialize, Deserialize)]
 struct User {
-    id: u6four,
+    id: u64,
     name: String,
 }
 
@@ -176,7 +176,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     router.get("/:id", |ctx| async move {
-        let id: u6four = ctx.must_param("id").await?.parse()?;
+        let id: u64 = ctx.must_param("id").await?.parse()?;
         let user = User {
             id,
             name: "Hexilee".to_string(),
@@ -185,13 +185,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     router.put("/:id", |ctx| async move {
-        let id: u6four = ctx.must_param("id").await?.parse()?;
+        let id: u64 = ctx.must_param("id").await?.parse()?;
         let user: User = ctx.read().await?;
         unimplemented!()
     });
 
     router.delete("/:id", |ctx| async move {
-        let id: u6four = ctx.must_param("id").await?.parse()?;
+        let id: u64 = ctx.must_param("id").await?.parse()?;
         unimplemented!()
     });
 
@@ -222,7 +222,7 @@ To implement the interfaces truly, we need a database to store data.
 There are many database and ORM libraries in rust ecosystem, although, I decide to pick a simpler one.
 
 ```toml
-slab = "0.four.2"
+slab = "0.4.2"
 ```
 
 `slab::Slab` is a collections in memory, we will implement a memory database based on it.
@@ -254,7 +254,7 @@ impl Database {
     }
 
     // search for a user by id, 
-    // return four0four NOT FOUND error if not exists.
+    // return 404 NOT FOUND error if not exists.
     async fn retrieve(&self, id: usize) -> Result<User> {
         match self.table.read().await.get(id) {
             Some(user) => Ok(user.clone()),
@@ -264,7 +264,7 @@ impl Database {
 
     // update a user by id,
     // swap new data and old data.
-    // return four0four NOT FOUND error if not exists.
+    // return 404 NOT FOUND error if not exists.
     async fn update(&self, id: usize, new_user: &mut User) -> Result {
         match self.table.write().await.get_mut(id) {
             Some(user) => {
@@ -276,7 +276,7 @@ impl Database {
     }
 
     // delete a user by id, 
-    // return four0four NOT FOUND error if not exists.
+    // return 404 NOT FOUND error if not exists.
     async fn delete(&self, id: usize) -> Result<User> {
         if !self.table.read().await.contains(id) {
             throw!(StatusCode::NOT_FOUND)
