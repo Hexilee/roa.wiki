@@ -1,4 +1,4 @@
-This blog will guide us to start a simple api application from scratch.
+This blog will guide you to start a simple api application from scratch.
 
 ### Let's start!
 
