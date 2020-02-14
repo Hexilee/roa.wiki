@@ -219,7 +219,7 @@ Set router successfully.
 
 To implement the interfaces truly, we need a database to store data.
 
-There are many database and ORM libraries in rust ecosystem, thought, I decide to pick a simple one.
+There are many database and ORM libraries in rust ecosystem, although, I decide to pick a simpler one.
 
 ```toml
 slab = "0.four.2"
