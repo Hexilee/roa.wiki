@@ -6,7 +6,7 @@ This blog will guide you to start a simple api application from scratch.
 # Cargo.toml
 
 [dependencies]
-roa = "0.3"
+roa = "0.4"
 async-std = { version = "1.4", features = ["attributes"] }
 ```
 
@@ -19,7 +19,7 @@ use roa::preload::*;
 #[async_std::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut app = App::new(());
-    app.end(|ctx| async move {
+    app.end(|mut ctx| async move {
         ctx.write_text("Hello, World").await
     });
     app.listen("127.0.0.1:8000", |addr| {
@@ -64,7 +64,7 @@ struct User {
 #[async_std::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut app = App::new(());
-    app.end(|ctx| async move {
+    app.end(|mut ctx| async move {
         let user = User {
             id: 0,
             name: "Hexilee".to_string(),
@@ -108,7 +108,7 @@ struct User {
 #[async_std::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut app = App::new(());
-    app.end(|ctx| async move {
+    app.end(|mut ctx| async move {
         let user: User = ctx.read().await?;
         assert_eq!(0, user.id);
         assert_eq!("Hexilee", user.name);
@@ -168,14 +168,14 @@ struct User {
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut app = App::new(());
     let mut router = Router::<()>::new();
-    router.post("/", |ctx| async move {
+    router.post("/", |mut ctx| async move {
         let user: User = ctx.read().await?;
         assert_eq!(0, user.id);
         assert_eq!("Hexilee", user.name);
         ctx.write_text("You are welcome.").await
     });
 
-    router.get("/:id", |ctx| async move {
+    router.get("/:id", |mut ctx| async move {
         let id: u64 = ctx.must_param("id").await?.parse()?;
         let user = User {
             id,
@@ -184,13 +184,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         ctx.write_json(&user).await
     });
 
-    router.put("/:id", |ctx| async move {
+    router.put("/:id", |mut ctx| async move {
         let id: u64 = ctx.must_param("id").await?.parse()?;
         let user: User = ctx.read().await?;
         unimplemented!()
     });
 
-    router.delete("/:id", |ctx| async move {
+    router.delete("/:id", |mut ctx| async move {
         let id: u64 = ctx.must_param("id").await?.parse()?;
         unimplemented!()
     });
@@ -361,7 +361,7 @@ Each time a new context would be constructed, the `app.model.new_state` will be 
 Now we can get database by `ctx.state().await`:
 
 ```rust
-async fn create_user(ctx: Context<Database>) -> Result {
+async fn create_user(mut ctx: Context<Database>) -> Result {
     let user: User = ctx.read().await?;
     let id = ctx.state().await.create(user).await;
     ctx.write_json(&json!({ "id": id })).await?;
@@ -442,7 +442,7 @@ impl Model for AppModel {
     }
 }
 
-async fn create_user(ctx: Context<Database>) -> Result {
+async fn create_user(mut ctx: Context<Database>) -> Result {
     let user: User = ctx.read().await?;
     let id = ctx.state().await.create(user).await;
     ctx.write_json(&json!({ "id": id })).await?;
@@ -450,20 +450,20 @@ async fn create_user(ctx: Context<Database>) -> Result {
     Ok(())
 }
 
-async fn get_user(ctx: Context<Database>) -> Result {
+async fn get_user(mut ctx: Context<Database>) -> Result {
     let id: usize = ctx.must_param("id").await?.parse()?;
     let user = ctx.state().await.retrieve(id).await?;
     ctx.write_json(&user).await
 }
 
-async fn update_user(ctx: Context<Database>) -> Result {
+async fn update_user(mut ctx: Context<Database>) -> Result {
     let id: usize = ctx.must_param("id").await?.parse()?;
     let mut user: User = ctx.read().await?;
     ctx.state().await.update(id, &mut user).await?;
     ctx.write_json(&user).await
 }
 
-async fn delete_user(ctx: Context<Database>) -> Result {
+async fn delete_user(mut ctx: Context<Database>) -> Result {
     let id: usize = ctx.must_param("id").await?.parse()?;
     let user = ctx.state().await.delete(id).await?;
     ctx.write_json(&user).await
