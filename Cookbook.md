@@ -817,7 +817,237 @@ Getting `/user/0` will receive `{"id": 0}`
 Roa provides two solutions for authentication.
 
 #### Cookie
+
+`roa::cookie` provides a middleware `cookie_parser` and a context extension `Cookier`.
+
+> `roa::cookie` need `cookies` feature, add it to Cargo.toml:
+> 
+> ```toml
+> roa = { version = "0.4", features = ["cookies"] }
+> ```
+> 
+
+- **Example**
+
+```rust
+use roa::cookie::{cookie_parser, Cookier};
+use roa::core::{App, StatusCode};
+use roa::core::header::COOKIE;
+use async_std::task::spawn;
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let (addr, server) = App::new(())
+        .gate(cookie_parser)
+        .end(|mut ctx| async move {
+            assert_eq!("Hexilee", ctx.must_cookie("name").await?);
+            Ok(())
+        })
+        .run_local()?;
+    spawn(server);
+    let client = reqwest::Client::new();
+    let resp = client
+        .get(&format!("http://{}", addr))
+        .header(COOKIE, "name=Hexilee")
+        .send()
+        .await?;
+    assert_eq!(StatusCode::OK, resp.status());
+    Ok(())
+}
+```
+
+You can add `use roa::cookie::Cookier` or `use roa::preload::*` to use this extension.
+
+But attention please, this method `Cookier::cookie` or `Cookier::mut_cookie` must be used in downstream of middleware `cookie_parser`, otherwise you cannot get expected cookie. 
+
+- **set_cookie**
+
+The `Cookier` extension also provide a method to set cookie.
+
+`Cookier::set_cookie` sets a cookie in pecent-encoding.
+
+```rust
+use roa::cookie::{Cookier, Cookie};
+use roa::core::{App, StatusCode};
+use async_std::task::spawn;
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let (addr, server) = App::new(())
+        .end(|mut ctx| async move {
+            ctx.set_cookie(Cookie::new("name", "Hexi Lee")).await?;
+            Ok(())
+        })
+        .run_local()?;
+    spawn(server);
+    let resp = reqwest::get(&format!("http://{}", addr)).await?;
+    assert_eq!(StatusCode::OK, resp.status());
+    let cookie = resp.cookies().find(|cookie| cookie.name() == "name");
+    assert!(cookie.is_some());
+    assert_eq!("Hexi%20Lee", cookie.unwrap().value());
+    Ok(())
+}
+```
+
 #### JWT
+
+`roa::jwt` module provides middlewares `guard` and `guard_by` and a context extension `JwtVerifier`.
+
+> `roa::jwt` need `jwt` feature, add it to Cargo.toml:
+> 
+> ```toml
+> roa = { version = "0.4", features = ["jwt"] }
+> ```
+> 
+
+```rust
+use roa::core::App;
+use roa::jwt::guard;
+
+const SECRET: &str = "123456";
+
+let mut app = App::new(());
+app.gate(guard(SECRET));
+```
+
+The `guard` function receive a secret and return a middleware to guard its downstream.
+
+The json web token should be deliver by request header "authorization", in format of `Authorization: Bearer <token>`.
+
+- **Get claims**
+
+You can add `use roa::jwt::JwtVerifier` or `use roa::preload::*` to use the jwt extension.
+
+But attention please, this extension must be used in downstream of `guard` or `guard_by`, otherwise you cannot get expected claims. 
+
+```rust
+use roa::core::{Context, Result};
+use roa::preload::*;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Serialize, Deserialize)]
+struct User {
+    sub: String,
+    company: String,
+    exp: u64,
+    id: u64,
+    name: String,
+}
+
+async fn get(ctx: Context<()>) -> Result {
+    let user: User = ctx.claims().await?;
+    // do something
+    Ok(())
+}
+
+```
+
+- **Full example**
+
+```rust
+use roa::jwt::{guard, JwtVerifier};
+use roa::core::{App, StatusCode};
+use roa::core::header::AUTHORIZATION;
+use async_std::task::spawn;
+use jsonwebtoken::{encode, Header};
+use serde::{Deserialize, Serialize};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+#[derive(Debug, Serialize, Deserialize)]
+struct User {
+    sub: String,
+    company: String,
+    exp: u64,
+    id: u64,
+    name: String,
+}
+
+const SECRET: &str = "123456";
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut app = App::new(());
+    let (addr, server) = app
+        .gate(guard(SECRET))
+        .end(move |ctx| async move {
+            let user: User = ctx.claims().await?;
+            assert_eq!(0, user.id);
+            assert_eq!("Hexilee", &user.name);
+            Ok(())
+        })
+        .run_local()?;
+    spawn(server);
+    let user = User {
+        sub: "user".to_string(),
+        company: "None".to_string(),
+        exp: (SystemTime::now() + Duration::from_secs(86400))
+            .duration_since(UNIX_EPOCH)?
+            .as_secs(), // one second ago
+        id: 0,
+        name: "Hexilee".to_string(),
+    };
+
+    let client = reqwest::Client::new();
+    let resp = client
+        .get(&format!("http://{}", addr))
+        .header(
+            AUTHORIZATION,
+            format!(
+                "Bearer {}",
+                encode(&Header::default(), &user, SECRET.as_bytes())?
+            ),
+        )
+        .send()
+        .await?;
+    assert_eq!(StatusCode::OK, resp.status());
+    Ok(())
+}
+```
+
+- **Configured verification**
+
+The `guard` use a default verification config, if you want to use a custom config, use `guard_by` and `Validation`:
+
+```rust
+use roa::core::App;
+use roa::jwt::{guard_by, Validation};
+
+const SECRET: &str = "123456";
+
+let mut app = App::new(());
+let mut validation = Validation::default();
+validation.set_audience("admin");
+app.gate(guard_by(SECRET, validation));
+```
+
+The `JwtVerifier` also provides a method to verify token by custom validation:
+
+```rust
+use roa::core::{Context, Result};
+use roa::preload::*;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Serialize, Deserialize)]
+struct User {
+    sub: String,
+    company: String,
+    exp: u64,
+    id: u64,
+    name: String,
+    aud: Vec<String>,
+}
+
+// this endpoint can only be accessed by admin
+async fn delete_user(ctx: Context<()>) -> Result {
+    let mut validation = Validation::default();
+    validation.set_audience("admin");
+    let user: User = ctx.verify(&validation).await?;
+    // do something
+    Ok(())
+}
+
+```
+
 ### Other Useful Extensions
 #### Compress
 #### Logger
