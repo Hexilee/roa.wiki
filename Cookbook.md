@@ -1050,10 +1050,157 @@ async fn delete_user(ctx: Context<()>) -> Result {
 
 ### Other Useful Extensions
 #### Compress
+
+`roa::compress` provides a transparent content compression middleware.
+
+> `roa::compress` need `compress` feature, add it to Cargo.toml:
+> 
+> ```toml
+> roa = { version = "0.4", features = ["compress"] }
+> ```
+
+```rust
+use roa::core::App;
+use roa::compress::{Compress, Level};
+
+let mut app = App::new(());
+app.gate(Compress(Level::Fastest));
+```
+Just use it, and it will negotiate with client and compress response body automatically, supports gzip, deflate, brotli, zstd and identity.
+
 #### Logger
+
+The `roa::logger` provides a middleware `logger`.
+
+```rust
+use roa::core::App;
+use roa::logger::logger;
+
+let mut app = App::new(());
+
+// just use it
+app.gate(logger);
+```
+
+`logger` middleware to log information about request and response.
+
+Based on crate `log`, the log level must be greater than `INFO` to log all information,
+and should be greater than `ERROR` when you need error information only.
+
 #### CORS
+
+A middleware to deal with Cross-Origin Resource Sharing (CORS).
+
+- **Default**
+
+The default Cors middleware works well, it will use "origin" in request as value of response header "access-control-allow-origin", and set "access-control-allow-credentials" to "true".
+
+And in preflight request,
+it will set "GET,HEAD,PUT,POST,DELETE,PATCH" as value of "access-control-allow-methods",
+and set "access-control-max-age" to "86400".
+
+Build a default Cors middleware:
+
+```rust
+use roa::core::App;
+use roa::cors::Cors;
+
+let default_cors = Cors::builder().build();
+let mut app = App::new(());
+app.gate(default_cors);
+```
+
+- **Config**
+
+You can also configure it:
+
+```rust
+use roa::cors::Cors;
+use roa::core::App;
+use roa::core::header::{CONTENT_DISPOSITION, AUTHORIZATION};
+use http::Method;
+
+let configured_cors = Cors::builder()
+    .allow_origin(Some("github.com".to_owned()))
+    .allow_methods(vec![Method::GET, Method::POST])
+    .expose_headers(vec![CONTENT_DISPOSITION])
+    .allow_headers(vec![AUTHORIZATION])
+    .max_age(60)
+    .credentials(false)
+    .build();
+let mut app = App::new(());
+app.gate(configured_cors);
+
+```
+
 #### Forward
+
+`roa::forward` provides a context extension `Forward`, which is designed to parse `X-Forwarded-*` request headers.
+
+- **host**
+    - If `"x-forwarded-host"` is set and valid, use it.
+    - Else if `"host"` is set and valid, use it.
+    - Else throw `Err(400 BAD REQUEST)`.
+
+```rust
+use roa::core::{Context, Result};
+use roa::forward::Forward;
+
+async fn get(ctx: Context<()>) -> Result {
+    println!("host: {}", ctx.host().await?);
+    Ok(())
+}
+```
+
+- **client_ip**
+    - If `"x-forwarded-for"` is set and valid, use the first ip.
+    - Else use the ip of `Context::remote_addr()`.
+
+```rust
+use roa::core::{Context, Result};
+use roa::forward::Forward;
+
+async fn get(ctx: Context<()>) -> Result {
+    println!("client ip: {}", ctx.client_ip().await);
+    Ok(())
+}
+```
+
+- **forwarded_ips**
+    - If `"x-forwarded-for"` is set and valid, use it.
+    - Else return an empty vector.
+
+```rust
+use roa::core::{Context, Result};
+use roa::forward::Forward;
+
+async fn get(ctx: Context<()>) -> Result {
+    println!("forwarded ips: {:?}", ctx.forwarded_ips().await);
+    Ok(())
+}
+```
+
+- **forwarded_proto**
+
+    - If `"x-forwarded-proto"` is not set, return None.
+    - If `"x-forwarded-proto"` is set but fails to string, return `Some(Err(400 BAD REQUEST))`.
+
+```rust
+use roa::core::{Context, Result};
+use roa::forward::Forward;
+
+async fn get(ctx: Context<()>) -> Result {
+    if let Some(result) = ctx.forwarded_proto().await {
+        println!("forwarded proto: {}", result?);
+    }
+    Ok(())
+}
+```
+
 ### Protocol
+
+WIP...
+
 #### Websocket
 #### HTTPS 
 
