@@ -28,7 +28,7 @@ async fn main() -> Result<(), Box<dyn StdError>> {
     });
 
     // x-response-time
-    app.gate_fn(|ctx, next| async move {
+    app.gate_fn(|mut ctx, next| async move {
         let start = Instant::now();
         next().await?;
         let ms = start.elapsed().as_millis();
@@ -37,7 +37,7 @@ async fn main() -> Result<(), Box<dyn StdError>> {
     });
 
     // response
-    app.end(|ctx| async move {
+    app.end(|mut ctx| async move {
         ctx.write_text("Hello, World").await
     });
 
@@ -199,7 +199,7 @@ This is the error_handler:
 
 ```rust
 use roa::core::{Context, Error, Result, Model, ErrorKind};
-pub async fn error_handler<M: Model>(context: Context<M>, err: Error) -> Result {
+pub async fn error_handler<M: Model>(mut context: Context<M>, err: Error) -> Result {
     // set status code to err.status_code.
     context.resp_mut().await.status = err.status_code;
     if err.expose {
@@ -238,7 +238,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             info!("{} {}", ctx.method().await, ctx.uri().await);
             next().await
         })
-        .end(|ctx| async move {
+        .end(|mut ctx| async move {
             ctx.resp_mut().await.write(File::open("assets/welcome.html").await?);
             Ok(())
         })
@@ -267,7 +267,7 @@ struct AnotherSymbol;
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (addr, server) = App::new(())
-        .gate_fn(|ctx, next| async move {
+        .gate_fn(|mut ctx, next| async move {
             ctx.store::<Symbol>("id", "1".to_owned()).await;
             next().await
         })
@@ -330,7 +330,7 @@ impl Model for AppModel {
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // construct a new model and pass it to App.
     let (addr, server) = App::new(AppModel::new())
-        .gate_fn(|ctx, next| async move {
+        .gate_fn(|mut ctx, next| async move {
             ctx.state_mut().await.id = 1;
             next().await
         })
