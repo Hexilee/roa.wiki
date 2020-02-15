@@ -501,7 +501,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 Each time a new context would be constructed, the `app.model.new_state` will be invoked to generate new state and pass it by context.
 
-You can use `Context::state()` to get a immutable reference or `Context::state_mut()` to get a 
+You can use `Context::state()` to get a immutable reference or `Context::state_mut()` to get a mutable reference.
 
 `Model` and `State` are both `()` by default, you can define custom model and state type by implement trait `Model` for your model.
 
