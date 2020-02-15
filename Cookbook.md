@@ -1,4 +1,6 @@
-## Roa Cookbook
+# Roa Cookbook
+
+## Basic
 
 ### Middleware
 All code runs in middlewares.
@@ -218,6 +220,156 @@ pub async fn error_handler<M: Model>(mut context: Context<M>, err: Error) -> Res
 
 Errors thrown by this error_handler will be handled by hyper.
 
+### Application
+
+`roa::core::App` is the entry point of Roa program. It has two functions, the one is to register middleware, the another is to serve as a HTTP Server.
+
+#### Register Middlewares
+
+- **gate**
+
+`App::gate` is a common method to register all kinds of middlewares, whatever functional middlewares or trait middlewares.
+
+- **gate_fn**
+
+A sugar to match a lambda as a middleware.
+
+`App::gate` cannot match a lambda without parameter type indication.
+
+```rust
+use roa_core::{App, Context, Next};
+
+let mut app = App::new(());
+// app.gate(|ctx, next| async move { next().await }); compile fails.
+app.gate(|ctx: Context<()>, next: Next| async move { next().await });
+```
+
+However, with `App::gate_fn`, you can match a lambda without type indication.
+
+```rust
+use roa_core::{App, Next};
+
+let mut app = App::new(());
+app.gate_fn(|ctx, next| async move { next().await });
+```
+
+- **end**
+
+A sugar to match a function pointer like `async fn(Context<S>) -> impl Future`
+and use it as a middleware(endpoint).
+
+As the ducument of `Middleware`, an endpoint is defined as a template:
+
+```rust
+use roa_core::{App, Context, Result};
+use std::future::Future;
+
+fn endpoint<F>(ctx: Context<()>) -> F
+where F: 'static + Send + Future<Output=Result> {
+    unimplemented!()
+}
+```
+
+However, an async function is not a template,
+it needs a transfer function to suit for `App::gate`.
+
+```rust
+use roa_core::{App, Context, Result, State, Middleware};
+use std::future::Future;
+
+async fn endpoint(ctx: Context<()>) -> Result {
+    Ok(())
+}
+
+fn transfer<S, F>(endpoint: fn(Context<S>) -> F) -> impl Middleware<S>
+where S: State,
+      F: 'static + Send + Future<Output=Result> {
+    endpoint
+}
+
+App::new(()).gate(transfer(endpoint));
+```
+
+And `App::end` is a wrapper of `App::gate` with this transfer function.
+
+```rust
+use roa_core::App;
+App::new(()).end(|_ctx| async { Ok(()) });
+```
+
+#### Run
+
+- **listen**
+
+Try to listen on a socket addr, return a server, and pass real addr to the callback.
+
+Try to listen on port `0` will get a random unused port.
+
+```rust
+use roa::core::App;
+
+let server = App::new(())
+    .listen("127.0.0.1:8000", |addr| {
+        println!("Server is listening on {}", addr)
+    })?;
+server.await?;    
+```
+
+- **run**
+
+Try to listen on an unused port of 0.0.0.0, return a server and the real addr it binds.
+
+```rust
+use roa::core::App;
+
+let (addr, server) = App::new(())
+    .run()?;
+println!("Server is listening on {}", addr)    
+server.await?;    
+```
+
+- **run_local**
+
+Try to listen on an unused port of 127.0.0.1, return a server and the real addr it binds.
+
+```rust
+use roa::core::App;
+
+let (addr, server) = App::new(())
+    .run_local()?;
+println!("Server is listening on {}", addr)    
+server.await?;    
+```
+
+
+#### Graceful Shutdown
+
+Roa app runs on `hyper::Server`, which supports graceful shutdown.
+
+```rust,no_run
+use roa::core::App;
+use futures::channel::oneshot;
+
+#[async_std::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Prepare some signal for when the server should start shutting down...
+    let (tx, rx) = oneshot::channel::<()>();
+    let server = App::new(())
+        .listen("127.0.0.1:8000", |addr| {
+            println!("Server is listening on {}", addr)
+        })?
+        .with_graceful_shutdown(async {
+            rx.await.ok();
+        });
+    // Await the `server` receiving the signal...
+    server.await;
+    
+    // And later, trigger the signal by calling `tx.send(())`.
+    let _ = tx.send(());
+    Ok(())
+}
+```
+
 ### Context
 
 A structure to pass response, request and other data between middlewares.
@@ -355,7 +507,7 @@ You can use `Context::state()` to get a immutable reference or `Context::state_m
 
 - **constraint**
 
-You can constrain type of `State` in a common approach middleware. 
+You can constrain type of `State` in a common middlewares. 
 
 ```rust
 use roa::core::{Context, State, Result, async_trait};
@@ -378,18 +530,294 @@ where S: State + Cache
 ```
 
 ### Body
-#### File
-#### JSON
-#### Form
-#### HTML Template
-#### Multipart
+
+The `roa::core` provides several methods to read/write body.
+
+```rust
+use roa::core::{Context, Result};
+use futures::AsyncReadExt;
+use futures::io::BufReader;
+use async_std::fs::File;
+
+async fn get(mut ctx: Context<()>) -> Result {
+    // roa::core::Body implements futures::AsyncBufRead.
+    let mut data = String::new();
+    ctx.req_mut().await.read_to_string(&mut data).await?;
+    println!("data: {}", data);
+
+    ctx.resp_mut()
+       .await
+       // write object implementing futures::AsyncRead
+       .write(File::open("assets/author.txt").await?)
+       // write object implementing futures::AsyncBufRead
+       .write_buf(BufReader::new(File::open("assets/author.txt").await?))
+       .write_buf(b"Hello, World!".as_ref())
+       // write `impl ToString`
+       .write_str("I am Roa.")
+       // write `impl Into<Vec<u8>>`
+       .write_bytes(b"Hey Roa.".as_ref());
+    Ok(())
+}
+```
+
+These methods are useful, but they do not deal with headers, especially `Content-*` headers.
+
+The `PowerBody` provides more powerful methods to handle it. Add `use roa::body::PowerBody` or `use roa::preload::*` to use this extension.
+
+```rust
+use roa::core::{Context, Result};
+use roa::body::PowerBody;
+use serde::{Serialize, Deserialize};
+use askama::Template;
+use async_std::fs::File;
+use futures::io::BufReader;
+
+#[derive(Debug, Serialize, Deserialize, Template)]
+#[template(path = "user.html")]
+struct User {
+    id: u64,
+    name: String,
+}
+
+async fn get(mut ctx: Context<()>) -> Result {
+    // deserialize User from request automatically by Content-Type.
+    let mut user: User = ctx.read().await?;
+
+    // deserialize as json.
+    user = ctx.read_json().await?;
+
+    // deserialize as x-form-urlencoded.
+    user = ctx.read_form().await?;
+
+    // serialize object and write it to body,
+    // set "Content-Type"
+    ctx.write_json(&user).await?;
+
+    // open file and write it to body,
+    // set "Content-Type" and "Content-Disposition"
+    ctx.write_file("assets/welcome.html").await?;
+
+    // write text,
+    // set "Content-Type"
+    ctx.write_text("Hello, World!").await?;
+
+    // write object implementing AsyncBufRead,
+    // set "Content-Type"
+    ctx.write_octet(BufReader::new(File::open("assets/author.txt").await?)).await?;
+
+    // render html template, based on [askama](https://github.com/djc/askama).
+    // set "Content-Type"
+    ctx.render(&user).await?;
+    Ok(())
+}
+```
 ### Header
+
+You can straightly use raw `http::header::HeaderMap` in roa,
+but you have to transfer value type between HeaderValue and string then
+deal with other errors (not `roa::core::Error`) by yourself.
+
+```rust
+use roa::core::{Context, Result, Error, StatusCode};
+use roa::core::header::{ORIGIN, CONTENT_TYPE};
+
+async fn get(mut ctx: Context<()>) -> Result {
+    if let Some(value) = ctx.req().await.headers.get(ORIGIN) {
+        // handle `ToStrError`
+        let origin = value.to_str().map_err(|_err| Error::new(StatusCode::BAD_REQUEST, "", true))?;
+        println!("origin: {}", origin);
+    }
+    // handle `InvalidHeaderValue`
+    ctx.resp_mut()
+       .await
+       .headers
+       .insert(
+           CONTENT_TYPE,
+           "text/plain".parse().map_err(|_err| Error::new(StatusCode::BAD_REQUEST, "", true))?
+       );
+    Ok(())
+}
+```
+
+Dealing with errors is necessary but sometimes can be annoying.
+
+If you are finding some simpler methods to deal with header value, `FriendlyHeaders` is suit for you. Add `use roa::header::FriendlyHeaders` or `use roa::preload::*` to use this extension.
+
+```rust
+use roa::core::{Context, Result, StatusCode};
+use roa::core::header::{ORIGIN, CONTENT_TYPE};
+use roa::header::FriendlyHeaders;
+
+async fn get(mut ctx: Context<()>) -> Result {
+    println!("origin: {}", ctx.req().await.must_get(ORIGIN)?);
+    ctx.resp_mut()
+       .await
+       .insert(CONTENT_TYPE, "text/plain")?;
+    Ok(())
+}
+```
+
 ### Query
+
+`roa::query` provides a middleware `query_parser` and a context extension `Query`.
+
+- **Example**
+
+```rust
+use roa::query::{query_parser, Query};
+use roa::core::{App, StatusCode};
+use async_std::task::spawn;
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let (addr, server) = App::new(())
+        .gate(query_parser)
+        .end(|ctx| async move {
+            assert_eq!("Hexilee", ctx.must_query("name").await?.as_ref());
+            Ok(())
+        })
+        .run_local()?;
+    spawn(server);
+    let resp = reqwest::get(&format!("http://{}?name=Hexilee", addr)).await?;
+    assert_eq!(StatusCode::OK, resp.status());
+    Ok(())
+}
+```
+
+You can add `use roa::query::Query` or `use roa::preload::*` to use this extension.
+
+But attention please, this extension must be used in downstream of middleware `query_parser`, otherwise you cannot get expected query variable. 
+
 ### Router
+
+`roa::router` provides a configurable and nestable router.
+
+#### Configure router
+
+```rust
+use roa::core::{Context, Result, App};
+use roa::router::Router;
+
+let mut router = Router::new();
+
+async fn get(ctx: Context<()>) -> Result {
+    unimplemented!()
+}
+
+// use a middleware
+router.gate_fn(|ctx, next| async move { next().await });
+
+// register a function
+router.get("/welcome.html", get);
+
+// register a lambda
+router.post("/create-resource", |ctx| async move { Ok(()) });
+
+// register on all methods
+router.all("/all", |ctx| async move { Ok(()) });
+
+let mut app = App::new(());
+
+app.gate(router.routes("/prefix")?);
+```
+
+#### Dynamic path
+
+Routers can route on dynamic path.
+
+```rust
+use roa::core::{Context, Result, App};
+use roa::router::Router;
+
+let mut router = Router::new();
+
+async fn segment_variable(ctx: Context<()>) -> Result {
+    unimplemented!()
+}
+
+async fn wildcard(ctx: Context<()>) -> Result {
+    unimplemented!()
+}
+
+// segment variable
+// one variable can only match one path segment.
+// "/welcome.html" is matched.
+// "/dir/welcome.html" is not matched.
+router.get("/:file", segment_variable);
+
+// wildcard variable
+// "/welcome.html" is matched.
+// "/dir/welcome.html" is also matched.
+router.post("/*{file}", |ctx| async move { Ok(()) });
+
+let mut app = App::new(());
+
+app.gate(router.routes("/static")?);
+```
+
+- **Get router parameter**
+
+To get variables in router, add `use roa::router::RouterParam` or `use roa::preload::*` to use this extension.
+
+```rust
+use roa::core::{Context, Result, App};
+use roa::router::Router;
+use roa::preload::*;
+use serde_json::json;
+
+let mut router = Router::new();
+
+async fn get(mut ctx: Context<()>) -> Result {
+    let id: u64 = ctx.must_param("id").await?.parse()?;
+    ctx.write_json(&json!({"id": id})).await
+}
+
+router.get("/:id", get);
+
+let mut app = App::new(());
+
+app.gate(router.routes("/user")?);
+```
+
+Now, getting path `/user/0` will receive `{"id": 0}`
+
+#### Nested router
+
+Routers can be nested.
+
+```rust
+use roa::core::{Context, Result, App};
+use roa::router::Router;
+use roa::preload::*;
+use serde_json::json;
+
+let mut router = Router::new();
+
+let mut user_router = Router::new();
+
+async fn get(ctx: Context<()>) -> Result {
+    let id: u64 = ctx.must_param("id").await?.parse()?;
+    ctx.write_json(&json!({"id": id})).await
+}
+
+user_router.get("/:id", get);
+
+// include
+router.include("/user", user_router);
+
+let mut app = App::new(());
+
+app.gate(router.routes("/")?);
+```
+
+Getting `/user/0` will receive `{"id": 0}`
+
 ### Authentication
+
+Roa provides two solutions for authentication.
+
 #### Cookie
 #### JWT
-### Runtime
 ### Other Useful Extensions
 #### Compress
 #### Logger
@@ -399,8 +827,23 @@ where S: State + Cache
 #### Websocket
 #### HTTPS 
 
+## Advanced
 
 
+### Context 
 
+####Deadlock
+
+Storage, state, request and response are all guarded by a `RwLock`. In `Roa v0.4`, deadlock can be avoided in many cases, because only the `&mut Context` can get `RwLockWriteGuard`
+
+### Router
+#### Match Priority
+#### Stateful Endpoint
+
+### Body
+
+#### Writing Performance
+
+### Runtime
 
 
