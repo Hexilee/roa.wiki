@@ -832,7 +832,7 @@ Roa provides two solutions for authentication.
 
 ### Context 
 
-####Deadlock
+#### Deadlock
 
 Storage, state, request and response are all guarded by a `RwLock`. In `Roa v0.4`, deadlock can be avoided in many cases, because only the `&mut Context` can get `RwLockWriteGuard`
 
