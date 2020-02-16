@@ -535,11 +535,6 @@ Getting old data means succeeding to delete it.
 
 ```bash
 > curl 127.0.0.1:8000/user/0
-{"name":"Alice","age":20}
-```
-
-```bash
-> curl 127.0.0.1:8000/user/0
 ```
 
 Get nothing now.
