@@ -1048,6 +1048,14 @@ async fn delete_user(ctx: Context<()>) -> Result {
 
 ```
 
+### Database
+#### diesel
+#### sled
+
+### API
+#### Restful
+#### GraphQL
+
 ### Other Useful Extensions
 #### Compress
 
@@ -1212,6 +1220,8 @@ WIP...
 #### Deadlock
 
 Storage, state, request and response are all guarded by a `RwLock`. In `Roa v0.4`, deadlock can be avoided in many cases, because only the `&mut Context` can get `RwLockWriteGuard`
+
+#### Deref Body
 
 ### Router
 #### Match Priority
