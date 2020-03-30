@@ -6,15 +6,19 @@ This blog will guide you to start a simple api application from scratch.
 # Cargo.toml
 
 [dependencies]
-roa = "0.4"
-async-std = { version = "1.4", features = ["attributes"] }
+roa = "0.5-0-rc"
+async-std = { version = "1.5", features = ["attributes"] }
 ```
 
 ```rust
 // main.rs
 
-use roa::core::App;
+use roa::core::{App, Context, Result};
 use roa::preload::*;
+
+async fn hello(ctx: &mut Context) -> Result {
+
+}
 
 #[async_std::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
