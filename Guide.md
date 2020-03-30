@@ -10,22 +10,22 @@ roa = "0.5-0-rc"
 async-std = { version = "1.5", features = ["attributes"] }
 ```
 
-```rust
+```rust,no_run
 // main.rs
 
-use roa::core::{App, Context, Result};
+use roa::{App, Context, Result};
 use roa::preload::*;
+use std::error::Error;
+use std::result::Result as StdResult;
 
 async fn hello(ctx: &mut Context) -> Result {
-    ctx.write_text("Hello, World")
+    Ok(ctx.write("Hello, World"))
 }
 
 #[async_std::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut app = App::new(());
-    app.end(|mut ctx| async move {
-        .await
-    });
+async fn main() -> StdResult<(), Box<dyn Error>> {
+    let app = App::new(())
+    	.end(hello);
     app.listen("127.0.0.1:8000", |addr| {
         println!("Server is listening on {}", addr)
     })?
@@ -34,9 +34,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-Now we build a hello world application. Execute `cargo run`, then `curl 127.0.0.1:8000`, we get:
+Now we build a hello world application. Execute `cargo run`, then `curl 127.0.0.1:8000`, we will get:
 
-```
+```Text
 Hello, World
 ```
 
@@ -44,7 +44,7 @@ It works! Then, what's the next step?
 
 ### Add a data transfer object.
 
-A DTO(data transfer object), is an object that can be serialized and deserialized to transfer data between application.
+A DTO(data transfer object), is an object that can be serialized or deserialized to transfer data between application.
 
 Now, let's add `serde` to our dependencies:
 
@@ -54,10 +54,12 @@ serde = { version = "1", features = ["derive"] }
 
 Then define a DTO type `User` and transfer its instance in json.
 
-```rust
-use roa::core::App;
+```rust,no_run
+use roa::{App, Context, Result};
 use roa::preload::*;
-use serde::{Deserialize, Serialize};
+use std::error::Error;
+use std::result::Result as StdResult;
+use serde::{Serialize, Deserialize};
 
 #[derive(Debug, Serialize, Deserialize)]
 struct User {
@@ -65,16 +67,18 @@ struct User {
     name: String,
 }
 
+async fn hello(ctx: &mut Context) -> Result {
+    let user = User {
+        id: 0,
+        name: "Hexilee".to_owned(),
+    };
+    ctx.write_json(&user)
+}
+
 #[async_std::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut app = App::new(());
-    app.end(|mut ctx| async move {
-        let user = User {
-            id: 0,
-            name: "Hexilee".to_string(),
-        };
-        ctx.write_json(&user).await
-    });
+async fn main() -> StdResult<(), Box<dyn Error>> {
+    let app = App::new(())
+    	.end(hello);
     app.listen("127.0.0.1:8000", |addr| {
         println!("Server is listening on {}", addr)
     })?
@@ -84,7 +88,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 
-Now let's run it, and `curl 127.0.0.1:8000` again, we get:
+Now let's run it, and `curl 127.0.0.1:8000` again, we will get:
 
 ```json
 {"id":0,"name":"Hexilee"}
@@ -96,11 +100,13 @@ What's the next step?
 
 We now serialize an object and transfer it to client successfully.
 
-But how to receive an object uploaded by client? Just use `ctx.read`.
+But how to receive an object uploaded by client? Just use `ctx.read_json`.
 
-```rust
-use roa::core::App;
+```rust,no_run
+use roa::{App, Context, Result};
 use roa::preload::*;
+use std::error::Error;
+use std::result::Result as StdResult;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -109,15 +115,15 @@ struct User {
     name: String,
 }
 
+async fn hello(ctx: &mut Context) -> Result {
+    let user: User = ctx.read_json().await?;
+    ctx.write_json(&user)
+}
+
 #[async_std::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut app = App::new(());
-    app.end(|mut ctx| async move {
-        let user: User = ctx.read().await?;
-        assert_eq!(0, user.id);
-        assert_eq!("Hexilee", user.name);
-        ctx.write_text("You are welcome.").await
-    });
+async fn main() -> StdResult<(), Box<dyn Error>> {
+    let app = App::new(())
+    	.end(hello);
     app.listen("127.0.0.1:8000", |addr| {
         println!("Server is listening on {}", addr)
     })?
@@ -126,13 +132,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-The `read` method can deserialize body automatically by "Content-Type", it only supports JSON and url-encoded form currently.
-
 Now let's run it, and execute:
 
 ```bash
 > curl -H "Content-type: application/json" -d '{"id":0, "name":"Hexilee"}' 127.0.0.1:8000
-You are welcome.
+{"id":0, "name":"Hexilee"}
 ```
 
 It works. We can start to design our api.
@@ -156,10 +160,12 @@ Now, let's start to implement them!
 
 To deal with URI path automatically by config, we need a router.
 
-```rust
-use roa::core::App;
+```rust,no_run
+use roa::{App, Context, Result};
 use roa::preload::*;
-use roa::router::Router;
+use roa::router::{Router, get, post};
+use std::error::Error;
+use std::result::Result as StdResult;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -168,38 +174,27 @@ struct User {
     name: String,
 }
 
+async fn get_user(ctx: &mut Context) -> Result {
+    let id = ctx.must_param("id")?.parse()?;
+    let user = User {
+        id,
+        name: "Hexilee".to_owned(),
+    };
+    ctx.write_json(&user)
+}
+
+async fn create_user(ctx: &mut Context) -> Result {
+    let user: User = ctx.read_json().await?;
+    ctx.write_json(&user)
+}
+
 #[async_std::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut app = App::new(());
-    let mut router = Router::<()>::new();
-    router.post("/", |mut ctx| async move {
-        let user: User = ctx.read().await?;
-        assert_eq!(0, user.id);
-        assert_eq!("Hexilee", user.name);
-        ctx.write_text("You are welcome.").await
-    });
-
-    router.get("/:id", |mut ctx| async move {
-        let id: u64 = ctx.must_param("id").await?.parse()?;
-        let user = User {
-            id,
-            name: "Hexilee".to_string(),
-        };
-        ctx.write_json(&user).await
-    });
-
-    router.put("/:id", |mut ctx| async move {
-        let id: u64 = ctx.must_param("id").await?.parse()?;
-        let user: User = ctx.read().await?;
-        unimplemented!()
-    });
-
-    router.delete("/:id", |mut ctx| async move {
-        let id: u64 = ctx.must_param("id").await?.parse()?;
-        unimplemented!()
-    });
-
-    app.gate(router.routes("/user")?);
+async fn main() -> StdResult<(), Box<dyn Error>> {
+    let router = Router::new()
+    	.on("/", post(create_user))
+    	.on("/:id", get(get_user));
+    let app = App::new(())
+    	.end(router.routes("/user")?);
     app.listen("127.0.0.1:8000", |addr| {
         println!("Server is listening on {}", addr)
     })?
@@ -209,8 +204,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 `:id` means a dynamic path with named variable "id" in `roa::router`, we can use `ctx.param` or `ctx.must_param` to get value of the variable.
-
-Now we implement all interfaces, however, the true functions are unimplemented.
 
 ```bash
 > curl 127.0.0.1:8000/user/0
@@ -232,13 +225,21 @@ slab = "0.4.2"
 `slab::Slab` is a collections in memory, we will implement a memory database based on it.
 
 ```rust
-use roa::core::{throw, App, Context, Model, Result, StatusCode};
+use roa::{throw, App, Context, Result};
+use roa::http::StatusCode;
 use roa::preload::*;
 use roa::router::Router;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use slab::Slab;
-use std::result::Result as StdResult;
+use std::sync::Arc;
+use async_std::sync::RwLock;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct User {
+    id: u64,
+    name: String,
+}
 
 #[derive(Clone)]
 struct Database {
@@ -292,84 +293,112 @@ impl Database {
 
 You can skip this code because database implementing job does not belong to a web backend developer. However, you should have a look at the comments to know the functions of these methods, otherwise you may feel confused when we use them.
 
-
 ### Implement API
 
-Now let's refactor code slightly, lambda is convenient but hard to read when code is more complex.
-
 ```rust
-use roa::core::{Context, Result};
+use roa::{Context, Result};
 
-async fn create_user(ctx: Context<()>) -> Result {
+async fn get_user(ctx: &mut Context) -> Result {
     unimplemented!()
 }
 
-async fn get_user(ctx: Context<()>) -> Result {
+async fn create_user(ctx: &mut Context) -> Result {
     unimplemented!()
 }
 
-async fn update_user(ctx: Context<()>) -> Result {
+async fn update_user(ctx: &mut Context) -> Result {
     unimplemented!()
 }
 
-async fn delete_user(ctx: Context<()>) -> Result {
-    unimplemented!()    
+async fn delete_user(ctx: &mut Context) -> Result {
+    unimplemented!()
 }
 ```
 
-These are definition of the four interfaces. Now we meet a problem: how to pass data instance to these functions? Create a global static database?
 
-Roa framework provides two solutions, we will use the simpler one to resolve this problem.
 
-#### Model
+These are definition of the four interfaces. Now we meet a problem: how to pass a database instance to these functions? Create a global static database?
+
+Roa framework provides context state to resolve this problem.
+
+#### State
+
+`State` is an alias for `'static + Clone + Send + Sync`. Our database is exactly a state.
 
 ```rust
-use roa::core::{App, Context, Model, Result};
+use roa::{App, Context, Result};
 
-struct AppModel {
-    db: Database,
+#[derive(Clone)]
+struct Database {
+    // ignore definition
 }
 
-impl Model for AppModel {
-    type State = Database;
-    fn new_state(&self) -> Self::State {
-        self.db.clone()
+impl Database {
+    fn new() -> Self {
+        // ignore definition
+        Self{}
     }
 }
 
 // state is a database.
-async fn create_user(ctx: Context<Database>) -> Result {
+async fn create_user(ctx: &mut Context<Database>) -> Result {
     unimplemented!()
 }
 
-async fn get_user(ctx: Context<Database>) -> Result {
+async fn get_user(ctx: &mut Context<Database>) -> Result {
     unimplemented!()
 }
 
-async fn update_user(ctx: Context<Database>) -> Result {
+async fn update_user(ctx: &mut Context<Database>) -> Result {
     unimplemented!()
 }
 
-async fn delete_user(ctx: Context<Database>) -> Result {
+async fn delete_user(ctx: &mut Context<Database>) -> Result {
     unimplemented!()    
 }
 
-// receive model to construct App<AppModel>
-let mut app = App::new(AppModel{ db: Database::new() });
+let app = App::new(Database::new());
 ```
 
-Each time a new context would be constructed, the `app.model.new_state` will be invoked to generate new state and pass it by context.
+Each time a new context would be constructed, the `app.state` will be cloned and delivered in context.
 
-`Model` and `State` are both `()` by default, but we need a custom model and state to access database this time.
-
-Now we can get database by `ctx.state().await`:
+Now we can access database by context:
 
 ```rust
-async fn create_user(mut ctx: Context<Database>) -> Result {
-    let user: User = ctx.read().await?;
-    let id = ctx.state().await.create(user).await;
-    ctx.write_json(&json!({ "id": id })).await?;
-    ctx.resp_mut().await.status = StatusCode::CREATED;
+use roa::{throw, App, Context, Result};
+use roa::http::StatusCode;
+use roa::preload::*;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct User {
+    id: u64,
+    name: String,
+}
+
+#[derive(Clone)]
+struct Database {
+    // ignore definition
+}
+
+impl Database {
+    fn new() -> Self {
+        Self{}
+    }
+
+    // create a new user and return id.
+    async fn create(&self, user: User) -> usize {
+        // ignore definition
+		unimplemented!()
+    }
+}
+
+async fn create_user(ctx: &mut Context<Database>) -> Result {
+    let user: User = ctx.read_json().await?;
+    let id = ctx.create(user).await;
+    ctx.write_json(&json!({ "id": id }))?;
+    ctx.resp.status = StatusCode::CREATED;
     Ok(())
 }
 ```
@@ -378,11 +407,12 @@ async fn create_user(mut ctx: Context<Database>) -> Result {
 
 Following is the complete code:
 
-```rust
+```rust,no_run
 use async_std::sync::{Arc, RwLock};
-use roa::core::{throw, App, Context, Model, Result, StatusCode};
+use roa::http::StatusCode;
 use roa::preload::*;
-use roa::router::Router;
+use roa::router::{get, post, Router};
+use roa::{throw, App, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use slab::Slab;
@@ -435,56 +465,39 @@ impl Database {
     }
 }
 
-struct AppModel {
-    db: Database,
-}
-
-impl Model for AppModel {
-    type State = Database;
-    fn new_state(&self) -> Self::State {
-        self.db.clone()
-    }
-}
-
-async fn create_user(mut ctx: Context<Database>) -> Result {
-    let user: User = ctx.read().await?;
-    let id = ctx.state().await.create(user).await;
-    ctx.write_json(&json!({ "id": id })).await?;
-    ctx.resp_mut().await.status = StatusCode::CREATED;
+async fn create_user(ctx: &mut Context<Database>) -> Result {
+    let user: User = ctx.read_json().await?;
+    let id = ctx.create(user).await;
+    ctx.write_json(&json!({ "id": id }))?;
+    ctx.resp.status = StatusCode::CREATED;
     Ok(())
 }
 
-async fn get_user(mut ctx: Context<Database>) -> Result {
-    let id: usize = ctx.must_param("id").await?.parse()?;
-    let user = ctx.state().await.retrieve(id).await?;
-    ctx.write_json(&user).await
+async fn get_user(ctx: &mut Context<Database>) -> Result {
+    let id: usize = ctx.must_param("id")?.parse()?;
+    let user = ctx.retrieve(id).await?;
+    ctx.write_json(&user)
 }
 
-async fn update_user(mut ctx: Context<Database>) -> Result {
-    let id: usize = ctx.must_param("id").await?.parse()?;
-    let mut user: User = ctx.read().await?;
-    ctx.state().await.update(id, &mut user).await?;
-    ctx.write_json(&user).await
+async fn update_user(ctx: &mut Context<Database>) -> Result {
+    let id: usize = ctx.must_param("id")?.parse()?;
+    let mut user: User = ctx.read_json().await?;
+    ctx.update(id, &mut user).await?;
+    ctx.write_json(&user)
 }
 
-async fn delete_user(mut ctx: Context<Database>) -> Result {
-    let id: usize = ctx.must_param("id").await?.parse()?;
-    let user = ctx.state().await.delete(id).await?;
-    ctx.write_json(&user).await
+async fn delete_user(ctx: &mut Context<Database>) -> Result {
+    let id: usize = ctx.must_param("id")?.parse()?;
+    let user = ctx.delete(id).await?;
+    ctx.write_json(&user)
 }
 
 #[async_std::main]
 async fn main() -> StdResult<(), Box<dyn std::error::Error>> {
-    let mut app = App::new(AppModel {
-        db: Database::new(),
-    });
-    let mut router = Router::new();
-    router
-        .post("/", create_user)
-        .get("/:id", get_user)
-        .put("/:id", update_user)
-        .delete("/:id", delete_user);
-    app.gate(router.routes("/user")?);
+    let router = Router::new()
+        .on("/", post(create_user))
+        .on("/:id", get(get_user).put(update_user).delete(delete_user));
+    let app = App::new(Database::new()).end(router.routes("/user")?);
     app.listen("127.0.0.1:8000", |addr| {
         println!("Server is listening on {}", addr)
     })?

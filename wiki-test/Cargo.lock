@@ -374,9 +374,9 @@ dependencies = [
 
 [[package]]
 name = "async-compression"
-version = "0.3.1"
+version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9d37ca0ddff0c8afe8307cd4cc3636c19f0fa09ecfc642344b1597d08a19d1a2"
+checksum = "be3e94dc198f93aa4107649e68fbb7f4d759398643d36f498eb72a2ee8256652"
 dependencies = [
  "brotli",
  "bytes",
@@ -385,6 +385,7 @@ dependencies = [
  "futures-core",
  "memchr",
  "pin-project-lite",
+ "xz2",
  "zstd",
  "zstd-safe",
 ]
@@ -1428,6 +1429,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "lzma-sys"
+version = "0.1.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "53e48818fd597d46155132bbbb9505d6d1b3d360b4ee25cfa91c406f8a90fe91"
+dependencies = [
+ "cc",
+ "libc",
+ "pkg-config",
+]
+
+[[package]]
 name = "match_cfg"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1726,6 +1738,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5894c618ce612a3fa23881b152b608bafb8c56cfc22f434a3ba3120b40f7b587"
 
 [[package]]
+name = "pkg-config"
+version = "0.3.17"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "05da548ad6865900e60eaba7f589cc0783590a92e940c26953ff81ddbab2d677"
+
+[[package]]
 name = "postgres-protocol"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1933,8 +1951,8 @@ dependencies = [
 
 [[package]]
 name = "roa"
-version = "0.5.0-rc.3"
-source = "git+https://github.com/Hexilee/roa#8e09e570a041c9c85585d69c6f61a9065b018de0"
+version = "0.5.0-rc.4"
+source = "git+https://github.com/Hexilee/roa#8cac19bab168aae7ab16713f4f924015c991313c"
 dependencies = [
  "async-trait",
  "bytes",
@@ -1954,9 +1972,9 @@ dependencies = [
 
 [[package]]
 name = "roa"
-version = "0.5.0-rc.3"
+version = "0.5.0-rc.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d7e85cea93b95c61db1eed687e2a5a626f37cfe6047c0ba596946ab343b3426e"
+checksum = "e7fad6bee5816e4804b0fb86cee46daff92e4eb249081af641f0a511c89a744a"
 dependencies = [
  "accept-encoding-fork",
  "askama",
@@ -1992,7 +2010,7 @@ dependencies = [
 [[package]]
 name = "roa-core"
 version = "0.5.0-rc.3"
-source = "git+https://github.com/Hexilee/roa#8e09e570a041c9c85585d69c6f61a9065b018de0"
+source = "git+https://github.com/Hexilee/roa#8cac19bab168aae7ab16713f4f924015c991313c"
 dependencies = [
  "async-trait",
  "bytes",
@@ -2029,17 +2047,17 @@ checksum = "5b580f1f29b550e6b2895280a65a455eb92cf576f9a7840bf57dff72897b6867"
 dependencies = [
  "diesel",
  "r2d2",
- "roa 0.5.0-rc.3 (registry+https://github.com/rust-lang/crates.io-index)",
+ "roa 0.5.0-rc.4 (registry+https://github.com/rust-lang/crates.io-index)",
 ]
 
 [[package]]
 name = "roa-juniper"
 version = "0.5.0-alpha"
-source = "git+https://github.com/Hexilee/roa#8e09e570a041c9c85585d69c6f61a9065b018de0"
+source = "git+https://github.com/Hexilee/roa#8cac19bab168aae7ab16713f4f924015c991313c"
 dependencies = [
  "futures",
  "juniper",
- "roa 0.5.0-rc.3 (git+https://github.com/Hexilee/roa)",
+ "roa 0.5.0-rc.4 (git+https://github.com/Hexilee/roa)",
 ]
 
 [[package]]
@@ -2058,14 +2076,14 @@ dependencies = [
 
 [[package]]
 name = "roa-pg"
-version = "0.5.0-rc"
+version = "0.5.0-rc.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "95eb66dbaeb1f2f1a4bc1066d21d90ee524522ae771fea64dde39aeb5a2c10fd"
+checksum = "39a6f1356cf5e6fd66588b39295875534ff8c481aec61a02b2ea97d7f5e73e94"
 dependencies = [
  "async-std",
  "bytes",
  "futures",
- "roa 0.5.0-rc.3 (registry+https://github.com/rust-lang/crates.io-index)",
+ "roa 0.5.0-rc.4 (registry+https://github.com/rust-lang/crates.io-index)",
  "tokio",
  "tokio-postgres",
  "tokio-rustls",
@@ -2080,7 +2098,7 @@ checksum = "c1cb60570ff4fc736db7a682d841d8eaa905b73774bfcfdb022f760befaf14af"
 dependencies = [
  "futures",
  "log",
- "roa 0.5.0-rc.3 (registry+https://github.com/rust-lang/crates.io-index)",
+ "roa 0.5.0-rc.4 (registry+https://github.com/rust-lang/crates.io-index)",
  "tokio",
 ]
 
@@ -2872,12 +2890,15 @@ version = "0.1.0"
 dependencies = [
  "async-std",
  "doc-comment",
- "roa 0.5.0-rc.3 (registry+https://github.com/rust-lang/crates.io-index)",
+ "roa 0.5.0-rc.4 (registry+https://github.com/rust-lang/crates.io-index)",
  "roa-diesel",
  "roa-juniper",
  "roa-multipart",
  "roa-pg",
  "roa-tokio",
+ "serde",
+ "serde_json",
+ "slab",
 ]
 
 [[package]]
@@ -2931,6 +2952,15 @@ checksum = "d59cefebd0c892fa2dd6de581e937301d8552cb44489cdff035c6187cb63fa5e"
 dependencies = [
  "winapi 0.2.8",
  "winapi-build",
+]
+
+[[package]]
+name = "xz2"
+version = "0.1.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c179869f34fc7c01830d3ce7ea2086bc3a07e0d35289b667d0a8bf910258926c"
+dependencies = [
+ "lzma-sys",
 ]
 
 [[package]]
