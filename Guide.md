@@ -17,14 +17,14 @@ use roa::core::{App, Context, Result};
 use roa::preload::*;
 
 async fn hello(ctx: &mut Context) -> Result {
-
+    ctx.write_text("Hello, World")
 }
 
 #[async_std::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut app = App::new(());
     app.end(|mut ctx| async move {
-        ctx.write_text("Hello, World").await
+        .await
     });
     app.listen("127.0.0.1:8000", |addr| {
         println!("Server is listening on {}", addr)
