@@ -24,8 +24,7 @@ async fn hello(ctx: &mut Context) -> Result {
 
 #[async_std::main]
 async fn main() -> StdResult<(), Box<dyn Error>> {
-    let app = App::new(())
-    	.end(hello);
+    let app = App::new(()).end(hello);
     app.listen("127.0.0.1:8000", |addr| {
         println!("Server is listening on {}", addr)
     })?
@@ -77,8 +76,7 @@ async fn hello(ctx: &mut Context) -> Result {
 
 #[async_std::main]
 async fn main() -> StdResult<(), Box<dyn Error>> {
-    let app = App::new(())
-    	.end(hello);
+    let app = App::new(()).end(hello);
     app.listen("127.0.0.1:8000", |addr| {
         println!("Server is listening on {}", addr)
     })?
@@ -122,8 +120,7 @@ async fn hello(ctx: &mut Context) -> Result {
 
 #[async_std::main]
 async fn main() -> StdResult<(), Box<dyn Error>> {
-    let app = App::new(())
-    	.end(hello);
+    let app = App::new(()).end(hello);
     app.listen("127.0.0.1:8000", |addr| {
         println!("Server is listening on {}", addr)
     })?
@@ -193,8 +190,7 @@ async fn main() -> StdResult<(), Box<dyn Error>> {
     let router = Router::new()
     	.on("/", post(create_user))
     	.on("/:id", get(get_user));
-    let app = App::new(())
-    	.end(router.routes("/user")?);
+    let app = App::new(()).end(router.routes("/user")?);
     app.listen("127.0.0.1:8000", |addr| {
         println!("Server is listening on {}", addr)
     })?
@@ -259,7 +255,7 @@ impl Database {
     }
 
     // search for a user by id, 
-    // return 404 NOT FOUND error if not exists.
+    // return 404 NOT FOUND if not exists.
     async fn retrieve(&self, id: usize) -> Result<User> {
         match self.table.read().await.get(id) {
             Some(user) => Ok(user.clone()),
@@ -269,7 +265,7 @@ impl Database {
 
     // update a user by id,
     // swap new data and old data.
-    // return 404 NOT FOUND error if not exists.
+    // return 404 NOT FOUND if not exists.
     async fn update(&self, id: usize, new_user: &mut User) -> Result {
         match self.table.write().await.get_mut(id) {
             Some(user) => {
@@ -281,7 +277,7 @@ impl Database {
     }
 
     // delete a user by id, 
-    // return 404 NOT FOUND error if not exists.
+    // return 404 NOT FOUND if not exists.
     async fn delete(&self, id: usize) -> Result<User> {
         if !self.table.read().await.contains(id) {
             throw!(StatusCode::NOT_FOUND)
@@ -389,7 +385,6 @@ impl Database {
 
     // create a new user and return id.
     async fn create(&self, user: User) -> usize {
-        // ignore definition
 		unimplemented!()
     }
 }
