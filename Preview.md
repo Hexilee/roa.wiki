@@ -18,7 +18,7 @@ Table of Contents
    * [Out-of-the-box State](#out-of-the-box-state)
    * [Generic context storage](#generic-context-storage)
    * [Default error code](#default-error-code)
-   * [Next is future](#next-is-future)
+   * [Future next](#future-next)
 * [Extensions](#extensions)
    * [TLS support](#tls-support)
    * [Websocket support](#websocket-support)
@@ -151,7 +151,7 @@ async fn endpoint(ctx: &mut Context) -> Result {
 
 
 
-### Next is future
+### Future next
 
 In version 0.4, you may call the next middleware by `next().await`. However, as future in rust won't be executed until you poll(await), it's more reasonable if next is a future rather than a function.
 
