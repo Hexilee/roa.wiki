@@ -144,7 +144,7 @@ Now all errors will be cast to `Status(500 INTERNAL SERVER ERROR)` by default, y
 use roa::{Context, Result};
 
 async fn endpoint(ctx: &mut Context) -> Result {
-	let id: usize = "1".parse()?;
+    let id: usize = "1".parse()?;
     Ok(())
 }
 ```
@@ -161,7 +161,7 @@ Now, you can call the next middleware by `next.await`.
 use roa::{Context, Result, Next};
 
 async fn gate(ctx: &mut Context, next: Next<'_>') -> Result {
-	next.await
+    next.await
 }
 ```
 
