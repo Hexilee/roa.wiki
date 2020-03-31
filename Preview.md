@@ -128,8 +128,8 @@ Now you can access global executor by context.
 use roa::{Context, Result};
 
 async fn endpoint(ctx: &mut Context) -> Result {
-	let id = ctx.spwan(async {1}).await;
-    let word = ctx.spawn_blocking(|| "Hello, world!").await;
+    let id = ctx.spwan(async {1}).await;
+    let words = ctx.spawn_blocking(|| "Hello, world!").await;
     Ok(())
 }
 ```
