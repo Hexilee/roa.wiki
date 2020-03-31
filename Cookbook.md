@@ -1,5 +1,3 @@
-# Roa Cookbook
-
 ## [Basic](#middleware)
 
 * [Middleware](#middleware)
