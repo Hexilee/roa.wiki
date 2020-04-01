@@ -144,7 +144,7 @@ The status of response is `200 OK` by default. Roa provides two ways to change i
     use roa::http::StatusCode;
 
     async fn create(ctx: &mut Context) -> Result {
-        ctx.resp.status_code = StatusCode::CREATED;
+        ctx.resp.status = StatusCode::CREATED;
         Ok(())
     }
     ```
@@ -195,7 +195,7 @@ async fn handle(ctx: &mut Context) -> Result {
 
 - Header map
 
-    You can get a raw header map of request by field name.
+    You can get raw http [`HeaderMap`](https://docs.rs/http/0.2.1/http/header/struct.HeaderMap.html) of request by field name.
 
     ```rust
     use roa::{Context, Result, throw};
@@ -214,9 +214,9 @@ async fn handle(ctx: &mut Context) -> Result {
 
     Raw header map is a little difficult to use, it's not a good choice to deal with header value which is a pure string.
 
-- Context::header
+- Context::get
 
-    The another choice is the `header` method of context:
+    The another choice is the `get` and `must_get` method of context:
 
     ```rust
     use roa::{Context, Result, throw};
@@ -224,40 +224,17 @@ async fn handle(ctx: &mut Context) -> Result {
     use roa::http::StatusCode;
 
     async fn handle(ctx: &mut Context) -> Result {
-        // get a string value
-        let host = match ctx.header(HOST) {
-            Some(Ok(host)) => host,
+        // try get a string value
+        let host = match ctx.get(HOST) {
+            Some(host) => host,
             _ => throw!(StatusCode::BAD_REQUEST),
         }
+
+        // must get, otherwise throw a 400 BAD REQUEST
+        let host = ctx.must_get(HOST)?;
         unimplemented!()
     }
     ```
-
-    It's a little easier to use, but still circumscribed.
-
-- FriendlyHeaders
-
-    `roa::header` provides a extension trait `FriendlyHeaders` to get and set headers more conveniently.
-
-    ```rust
-    use roa::{Context, Result};
-    use roa::http::header::HOST;
-
-    // import all extensions
-    use roa::preload::*;
-
-    async fn handle(ctx: &mut Context) -> Result {
-        // get a string value
-        let host = ctx.req.must_get(HOST)?;
-        unimplemented!()
-    }
-    ```
-
-    More methods:
-    - `get`: get optional header value.
-    - `get_all`: get the value list.
-    - `insert`: insert a header pair.
-    - `append`: append a header pair.
 
 #### Body
 
@@ -336,8 +313,113 @@ let app = App::new().gate(query_parser).end(handle);
 
 ### Response
 
-### Body
+You can straightly access `status` and `version` of response by field name.
+
+```rust
+use roa::{Context, Result};
+use roa::http::{StatusCode, Version};
+
+async fn handle(ctx: &mut Context) -> Result {
+    ctx.resp.status = StatusCode::CREATED;
+    ctx.resp.version = Version::HTTP_11;
+    unimplemented!()
+}
+```
 #### Headers
+
+You can access the header map of response by field name.
+
+```rust
+use roa::{Context, Result, throw};
+use roa::http::header::LOCATION;
+use roa::http::{StatusCode, HeaderValue};
+
+async fn handle(ctx: &mut Context) -> Result {
+    // parse
+    let location = "/target".parse()?;
+
+    // or static parse
+    let location = HeaderValue::from_static("/target");
+
+    ctx.resp.headers.insert(LOCATION, location);
+
+    // redirect
+    throw!(StatusCode::PERMANENT_REDIRECT)
+}
+```
+
+Refer to [HeaderMap](https://docs.rs/http/0.2.1/http/header/struct.HeaderMap.html) docs for more details.
+
+#### Body
+
+`roa_core` provides several methods to write body.
+
+```rust
+use roa::{Context, Result};
+use futures::AsyncReadExt;
+use futures::io::BufReader;
+use async_std::fs::File;
+
+async fn get(ctx: &mut Context) -> Result {
+    ctx.resp
+        // write stream; echo
+       .write_stream(ctx.req.stream())
+       // write object implementing futures::AsyncRead
+       .write_reader(File::open("assets/author.txt").await?)
+       // write reader with specific chunk size
+       .write_chunk(File::open("assets/author.txt").await?, 1024)
+       // write text
+       .write("I am Roa.")
+       .write(b"I am Roa.".as_ref());
+    Ok(())
+}
+```
+
+These methods are useful, but they do not deal with headers and serialization.
+
+`roa::body` provides extension `PowerBody` to handle it.
+
+```rust,ignore
+use roa::{Context, Result};
+use roa::body::DispositionType::*;
+use roa::preload::*;
+use serde::{Serialize, Deserialize};
+use askama::Template;
+use async_std::fs::File;
+
+#[derive(Debug, Serialize, Deserialize, Template)]
+#[template(path = "user.html")]
+struct User {
+    id: u64,
+    name: String,
+}
+
+async fn get(ctx: &mut Context) -> Result {
+    // serialize object and write it to body,
+    // set "Content-Type" = "application/json"
+    // require `feature = "json"`
+    ctx.write_json(&user)?;
+
+    // open file and write it to body,
+    // set "Content-Type" and "Content-Disposition"
+    // require `feature = "file"`
+    ctx.write_file("assets/welcome.html", Inline).await?;
+
+    // write text,
+    // set "Content-Type" = "text/plain"
+    ctx.write("Hello, World!");
+
+    // write object implementing AsyncRead,
+    // set "Content-Type" = "application/octet-stream"
+    ctx.write_reader(File::open("assets/author.txt").await?);
+
+    // render html template, based on [askama](https://github.com/djc/askama)
+    // set "Content-Type" = "text/html; charset=utf-8"
+    // require `feature = "template"`
+    ctx.render(&user)?;
+    Ok(())
+}
+```
 
 ### Router
 
