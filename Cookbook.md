@@ -1,432 +1,140 @@
-## [Basic](#middleware)
+## [Basic](#basic-1)
 
-* [Middleware](#middleware)
-  * [Cascading](#cascading)
-  * [Kinds of Middlewares](#kinds-of-middlewares)
-  * [Error Handling](#error-handling)
-* [Application](#application)
-  * [Register Middlewares](#register-middlewares)
-  * [Run](#run)
-  * [Graceful Shutdown](#graceful-shutdown)
-* [Context](#context)
-  * [Storage](#storage)
-  * [State](#state)
-* [Body](#body)
-* [Header](#header)
-* [Query](#query)
-* [Router](#router)
-  * [Configure router](#configure-router)
-  * [Dynamic path](#dynamic-path)
-  * [Nested router](#nested-router)
-* [Authentication](#authentication)
-  * [Cookie](#cookie)
-  * [JWT](#jwt)
-* [Database](#database)
-  * [diesel](#diesel)
-  * [sled](#sled)
-* [API](#api)
-  * [Restful](#restful)
-  * [GraphQL](#graphql)
-* [Other Useful Extensions](#other-useful-extensions)
-  * [Compress](#compress)
-  * [Logger](#logger)
-  * [CORS](#cors)
-  * [Forward](#forward)
-* [Protocol](#protocol)
-  * [Websocket](#websocket)
-  * [HTTPS](#https)
-
-## [Advanced](#context)
-
-* [Context](#context-1)
-  * [Deadlock](#deadlock)
-  * [Deref Body](#deref-body)
-* [Router](#router-1)
-  * [Match Priority](#match-priority)
-  * [Stateful Endpoint](#stateful-endpoint)
-* [Body](#body-1)
-  * [Writing Performance](#writing-performance)
-* [Runtime](#runtime)
-
-
-
-
+## [Advanced](#advanced-1)
 
 ## Basic
 
-### Middleware
-All code runs in middlewares.
-
-#### Cascading
-Like koajs, middleware suspends and passes control to "downstream" by invoking `next().await`.Then control flows back "upstream" when `next().await` returns.
-
-The following example responds with "Hello World", however first the request flows through the x-response-time and logging middleware to mark when the request started, then continue to yield control through the response middleware. When a middleware invokes next() the function suspends and passes control to the next middleware defined.
-After there are no more middleware to execute downstream, the stack will unwind and each middleware is resumed to perform its upstream behaviour.
-
-```rust
-use roa::core::App;
-use roa::preload::*;
-use log::info;
-use std::error::Error as StdError;
-use std::time::Instant;
-
-#[async_std::main]
-async fn main() -> Result<(), Box<dyn StdError>> {
-    let mut app = App::new(());
-    // logger
-    app.gate_fn(|ctx, next| async move {
-      next().await?;
-      let rt = ctx.resp().await.must_get("x-response-time")?.to_owned();
-      info!("{} {} - {}", ctx.method().await, ctx.uri().await, rt);
-      Ok(())
-    });
-
-    // x-response-time
-    app.gate_fn(|mut ctx, next| async move {
-        let start = Instant::now();
-        next().await?;
-        let ms = start.elapsed().as_millis();
-        ctx.resp_mut().await.insert("x-response-time", format!("{}ms", ms))?;
-        Ok(())
-    });
-
-    // response
-    app.end(|mut ctx| async move {
-        ctx.write_text("Hello, World").await
-    });
-
-    app.listen("127.0.0.1:8000", |addr| {
-        info!("Server is listening on {}", addr)
-    })?
-    .await?;
-    Ok(())
-}
-```
-
-#### Kinds of Middlewares
-
-There are two kinds of middlewares, the one is functional middlewares, the another is trait middlewares.
-
--  **Normal Functional Middlewares**
-
-A normal functional middleware is an object implements `Fn` trait:
-
-```rust
-use roa::core::{Context, Next, Result, State, Middleware};
-use std::future::Future;
-
-fn is_normal<S, F>(
-    middleware: impl 'static + Send + Sync + Fn(Context<S>, Next) -> F
-) -> impl Middleware<S>
-where S: State,
-      F: 'static + Send + Future<Output=Result> 
-{
-    middleware
-}
-
-is_normal(|_ctx: Context<()>, next| next());
-```
-
-Both of function pointers and closures are middlewares:
-
-```rust
-use roa::core::{Middleware, Context, Next, Result, State};
-
-fn is_middleware<S: State>(_: impl Middleware<S>) {}
-
-async fn function_ptr(_ctx: Context<()>, next: Next) -> Result {
-    next().await
-}
-
-// capture a variable to avoid matching lambda as function pointer.
-let x = 0;
-// moving is necessary to confirm closure is static.
-let closure = move |ctx: Context<()>, next: Next| async move {
-    let x = x;
-    next().await
-};
-
-is_middleware(function_ptr);
-is_middleware(closure);
-```
-
-- **Endpoints**
-
-Another kind of functional middlewares is endpoints,
-whose type is `fn<S, F>(Context<S>) -> F where F: 'static + Send + Future<Output=Result>`.
-
-Endpoints never invoke next middleware.
-
-```rust
-use roa::core::{Middleware, Context, Result, State};
-use std::future::Future;
-
-fn is_middleware<S: State>(_: impl Middleware<S>) {}
-
-async fn endpoint(_: Context<()>) -> Result {
-    Ok(())
-}
-// `fn(Context<()>) -> impl 'static + Send + Future<Output=Result>` is a function pointer
-// which returns value of a existential type.
-//
-// `fn<F>(Context<()>) -> F where F: 'static + Send + Future<Output=Result>` is a template.
-//
-// They are different!
-//
-// is_middleware(endpoint); compile fails!
-
-fn to_middleware<F>(middleware: fn(Context<()>) -> F) -> impl Middleware<()>
-where F: 'static + Send + Future<Output=Result> {
-    middleware
-}
-
-is_middleware(to_middleware(endpoint))
-```
-
-- **Trait Middlewares**
-
-A trait middleware is an object implementing trait `Middleware`.
-
-```rust
-use roa::core::{State, Middleware, async_trait, Context, Next, Result};
-use async_std::sync::Arc;
-use std::time::Instant;
-
-fn is_middleware(_: impl Middleware<()>) {}
-
-struct Logger;
-
-#[async_trait]
-impl <S: State> Middleware<S> for Logger {
-    async fn handle(self:Arc<Self>, ctx: Context<S>, next: Next) -> Result {
-        let start = Instant::now();
-        let result = next().await;
-        println!("time elapsed: {}ms", start.elapsed().as_millis());
-        result
-    }
-}
-
-is_middleware(Logger);
-```
-
-#### Error Handling
-
-You can catch or straightly throw out an error returned by next.
-
-```rust
-use roa::core::{App, throw, StatusCode};
-use async_std::task::spawn;
-use log::info;
-
-#[async_std::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    App::new(())
-        .gate_fn(|ctx, next| async move {
-            // catch
-            if let Err(err) = next().await {
-                // teapot is ok
-                if err.status_code != StatusCode::IM_A_TEAPOT {
-                    return Err(err)
-                }
-            }
-            Ok(())
-        })
-        .gate_fn(|ctx, next| async move {
-            next().await?; // just throw
-            unreachable!()
-        })
-        .end(|_ctx| async move {
-            throw!(StatusCode::IM_A_TEAPOT, "I'm a teapot!")
-        })
-        .listen("127.0.0.1:8000", |addr| {
-            info!("Server is listening on {}", addr)
-        })?
-        .await?;
-    Ok(())
-}
-```
-
-- **error_handler**
-
-App has an error_handler to handle error thrown by the top middleware.
-This is the error_handler:
-
-```rust
-use roa::core::{Context, Error, Result, Model, ErrorKind};
-pub async fn error_handler<M: Model>(mut context: Context<M>, err: Error) -> Result {
-    // set status code to err.status_code.
-    context.resp_mut().await.status = err.status_code;
-    if err.expose {
-        // write err.message to response body if err.expose.
-        context.resp_mut().await.write_str(&err.message);
-    }
-    if err.kind == ErrorKind::ServerError {
-        // thrown to hyper
-        Err(err)
-    } else {
-        // caught
-        Ok(())
-    }
-}
-```
-
-Errors thrown by this error_handler will be handled by hyper.
-
 ### Application
 
-`roa::core::App` is the entry point of Roa program. It has two functions, the one is to register middleware, the another is to serve as a HTTP Server.
+App is the entry point of roa application, it registers middlewares and endpoint, then serves as a http server.
 
-#### Register Middlewares
+#### Endpoint
 
-- **gate**
+An endpoint is a request handler.
 
-`App::gate` is a common method to register all kinds of middlewares, whatever functional middlewares or trait middlewares.
+There are some build-in endpoints in roa.
 
-- **gate_fn**
+- Functional endpoint
 
-A sugar to match a lambda as a middleware.
+    A normal functional endpoint is an async function with signature:
+    `async fn(&mut Context) -> Result`.
+    
+    ```rust
+    use roa::{App, Context, Result};
+    
+    async fn endpoint(ctx: &mut Context) -> Result {
+        Ok(())
+    }
+    
+    let app = App::new().end(endpoint);
+    ```
+  
+- Ok endpoint
 
-`App::gate` cannot match a lambda without parameter type indication.
+    `()` is an endpoint always return `Ok(())`
+    
+    ```rust
+    let app = roa::App::new().end(());
+    ```
 
-```rust
-use roa_core::{App, Context, Next};
+- Status endpoint
 
-let mut app = App::new(());
-// app.gate(|ctx, next| async move { next().await }); compile fails.
-app.gate(|ctx: Context<()>, next: Next| async move { next().await });
-```
+    `Status` is an endpoint always return `Err(Status)`
+    
+    ```rust
+    use roa::{App, status};
+    use roa::http::StatusCode;
+    let app = App::new().end(status!(StatusCode::BAD_REQUEST));
+    ```
 
-However, with `App::gate_fn`, you can match a lambda without type indication.
+- String endpoint
 
-```rust
-use roa_core::{App, Next};
+    Write string to body.
+    
+    ```rust
+    use roa::App;
+    
+    let app = App::new().end("Hello, world"); // static slice
+    let app = App::new().end("Hello, world".to_owned()); // string
+    ```
 
-let mut app = App::new(());
-app.gate_fn(|ctx, next| async move { next().await });
-```
+- Redirect endpoint
 
-- **end**
+    Redirect to an uri.
+    
+    ```rust
+    use roa::App;
+    use roa::http::Uri;
+    
+    let app = App::new().end("/target".parse::<Uri>().unwrap());
+    ```
 
-A sugar to match a function pointer like `async fn(Context<S>) -> impl Future`
-and use it as a middleware(endpoint).
-
-As the ducument of `Middleware`, an endpoint is defined as a template:
-
-```rust
-use roa_core::{App, Context, Result};
-use std::future::Future;
-
-fn endpoint<F>(ctx: Context<()>) -> F
-where F: 'static + Send + Future<Output=Result> {
-    unimplemented!()
-}
-```
-
-However, an async function is not a template,
-it needs a transfer function to suit for `App::gate`.
-
-```rust
-use roa_core::{App, Context, Result, State, Middleware};
-use std::future::Future;
-
-async fn endpoint(ctx: Context<()>) -> Result {
-    Ok(())
-}
-
-fn transfer<S, F>(endpoint: fn(Context<S>) -> F) -> impl Middleware<S>
-where S: State,
-      F: 'static + Send + Future<Output=Result> {
-    endpoint
-}
-
-App::new(()).gate(transfer(endpoint));
-```
-
-And `App::end` is a wrapper of `App::gate` with this transfer function.
-
-```rust
-use roa_core::App;
-App::new(()).end(|_ctx| async { Ok(()) });
-```
 
 #### Run
 
 - **listen**
 
-Try to listen on a socket addr, return a server, and pass real addr to the callback.
+    Try to listen on a socket addr, return a server, and pass real addr to the callback.
 
-Try to listen on port `0` will get a random unused port.
+    ```rust,no_run
+    use roa::core::App;
+    use std::error::Error;
 
-```rust
-use roa::core::App;
+    #[async_std::main]
+    async fn main() -> Result<(), Box<dyn Error>> {
+        App::new()
+            .end("Hello, world")
+            .listen("127.0.0.1:8000", |addr| {
+                println!("Server is listening on {}", addr)
+            })?
+            .await?;
+        Ok(())
+    }
+    ```
 
-let server = App::new(())
-    .listen("127.0.0.1:8000", |addr| {
-        println!("Server is listening on {}", addr)
-    })?;
-server.await?;    
-```
+- **bind**
+
+    Try to listen on a socket addr, return a server and the real addr it binds.
+
+    ```rust,no_run
+    use roa::core::App;
+    use std::error::Error;
+
+    #[async_std::main]
+    async fn main() -> Result<(), Box<dyn Error>> {    
+        let (addr, server) = App::new()
+            .end("Hello, world")
+            .bind("127.0.0.1:8000")?;
+        println!("Server is listening on {}", addr)    
+        server.await?;
+        Ok(())
+    }
+    ```
 
 - **run**
 
-Try to listen on an unused port of 0.0.0.0, return a server and the real addr it binds.
+    Try to listen on a random unused port of 127.0.0.1, return a server and the real addr it binds.
 
-```rust
-use roa::core::App;
+    ```rust,no_run
+    use roa::core::App;
+    use std::error::Error;
 
-let (addr, server) = App::new(())
-    .run()?;
-println!("Server is listening on {}", addr)    
-server.await?;    
-```
-
-- **run_local**
-
-Try to listen on an unused port of 127.0.0.1, return a server and the real addr it binds.
-
-```rust
-use roa::core::App;
-
-let (addr, server) = App::new(())
-    .run_local()?;
-println!("Server is listening on {}", addr)    
-server.await?;    
-```
+    #[async_std::main]
+    async fn main() -> Result<(), Box<dyn Error>> {    
+        let (addr, server) = App::new()
+            .end("Hello, world")
+            .run()?;
+        println!("Server is listening on {}", addr)    
+        server.await?;
+        Ok(())
+    }
+    ```
 
 
-#### Graceful Shutdown
-
-Roa app runs on `hyper::Server`, which supports graceful shutdown.
-
-```rust,no_run
-use roa::core::App;
-use futures::channel::oneshot;
-
-#[async_std::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // Prepare some signal for when the server should start shutting down...
-    let (tx, rx) = oneshot::channel::<()>();
-    let server = App::new(())
-        .listen("127.0.0.1:8000", |addr| {
-            println!("Server is listening on {}", addr)
-        })?
-        .with_graceful_shutdown(async {
-            rx.await.ok();
-        });
-    // Await the `server` receiving the signal...
-    server.await;
-    
-    // And later, trigger the signal by calling `tx.send(())`.
-    let _ = tx.send(());
-    Ok(())
-}
-```
 
 ### Context
 
-A structure to pass response, request and other data between middlewares.
-
-Type of the first parameter in a middleware.
+A structure to pass response, request and other data.
 
 - **Example**
 
@@ -437,7 +145,7 @@ use async_std::fs::File;
 
 #[async_std::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let server = App::new(())
+    let server = App::new()
         .gate_fn(|ctx, next| async move {
             info!("{} {}", ctx.method().await, ctx.uri().await);
             next().await
@@ -470,7 +178,7 @@ struct AnotherSymbol;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let (addr, server) = App::new(())
+    let (addr, server) = App::new()
         .gate_fn(|mut ctx, next| async move {
             ctx.store::<Symbol>("id", "1".to_owned()).await;
             next().await
@@ -722,7 +430,7 @@ use async_std::task::spawn;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let (addr, server) = App::new(())
+    let (addr, server) = App::new()
         .gate(query_parser)
         .end(|ctx| async move {
             assert_eq!("Hexilee", ctx.must_query("name").await?.as_ref());
@@ -768,7 +476,7 @@ router.post("/create-resource", |ctx| async move { Ok(()) });
 // register on all methods
 router.all("/all", |ctx| async move { Ok(()) });
 
-let mut app = App::new(());
+let mut app = App::new();
 
 app.gate(router.routes("/prefix")?);
 ```
@@ -802,7 +510,7 @@ router.get("/:file", segment_variable);
 // "/dir/welcome.html" is also matched.
 router.post("/*{file}", |ctx| async move { Ok(()) });
 
-let mut app = App::new(());
+let mut app = App::new();
 
 app.gate(router.routes("/static")?);
 ```
@@ -826,7 +534,7 @@ async fn get(mut ctx: Context<()>) -> Result {
 
 router.get("/:id", get);
 
-let mut app = App::new(());
+let mut app = App::new();
 
 app.gate(router.routes("/user")?);
 ```
@@ -857,7 +565,7 @@ user_router.get("/:id", get);
 // include
 router.include("/user", user_router);
 
-let mut app = App::new(());
+let mut app = App::new();
 
 app.gate(router.routes("/")?);
 ```
@@ -889,7 +597,7 @@ use async_std::task::spawn;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let (addr, server) = App::new(())
+    let (addr, server) = App::new()
         .gate(cookie_parser)
         .end(|mut ctx| async move {
             assert_eq!("Hexilee", ctx.must_cookie("name").await?);
@@ -925,7 +633,7 @@ use async_std::task::spawn;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let (addr, server) = App::new(())
+    let (addr, server) = App::new()
         .end(|mut ctx| async move {
             ctx.set_cookie(Cookie::new("name", "Hexi Lee")).await?;
             Ok(())
@@ -958,7 +666,7 @@ use roa::jwt::guard;
 
 const SECRET: &str = "123456";
 
-let mut app = App::new(());
+let mut app = App::new();
 app.gate(guard(SECRET));
 ```
 
@@ -1018,7 +726,7 @@ const SECRET: &str = "123456";
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut app = App::new(());
+    let mut app = App::new();
     let (addr, server) = app
         .gate(guard(SECRET))
         .end(move |ctx| async move {
@@ -1066,7 +774,7 @@ use roa::jwt::{guard_by, Validation};
 
 const SECRET: &str = "123456";
 
-let mut app = App::new(());
+let mut app = App::new();
 let mut validation = Validation::default();
 validation.set_audience("admin");
 app.gate(guard_by(SECRET, validation));
@@ -1123,7 +831,7 @@ async fn delete_user(ctx: Context<()>) -> Result {
 use roa::core::App;
 use roa::compress::{Compress, Level};
 
-let mut app = App::new(());
+let mut app = App::new();
 app.gate(Compress(Level::Fastest));
 ```
 Just use it, and it will negotiate with client and compress response body automatically, supports gzip, deflate, brotli, zstd and identity.
@@ -1136,7 +844,7 @@ The `roa::logger` provides a middleware `logger`.
 use roa::core::App;
 use roa::logger::logger;
 
-let mut app = App::new(());
+let mut app = App::new();
 
 // just use it
 app.gate(logger);
@@ -1166,7 +874,7 @@ use roa::core::App;
 use roa::cors::Cors;
 
 let default_cors = Cors::builder().build();
-let mut app = App::new(());
+let mut app = App::new();
 app.gate(default_cors);
 ```
 
@@ -1188,7 +896,7 @@ let configured_cors = Cors::builder()
     .max_age(60)
     .credentials(false)
     .build();
-let mut app = App::new(());
+let mut app = App::new();
 app.gate(configured_cors);
 
 ```
@@ -1267,7 +975,230 @@ WIP...
 ## Advanced
 
 
-### Context 
+
+### Middleware
+
+All code runs in middlewares.
+
+#### Cascading
+
+Like koajs, middleware suspends and passes control to "downstream" by invoking `next().await`.Then control flows back "upstream" when `next().await` returns.
+
+The following example responds with "Hello World", however first the request flows through the x-response-time and logging middleware to mark when the request started, then continue to yield control through the response middleware. When a middleware invokes next() the function suspends and passes control to the next middleware defined.
+After there are no more middleware to execute downstream, the stack will unwind and each middleware is resumed to perform its upstream behaviour.
+
+```rust
+use roa::core::App;
+use roa::preload::*;
+use log::info;
+use std::error::Error as StdError;
+use std::time::Instant;
+
+#[async_std::main]
+async fn main() -> Result<(), Box<dyn StdError>> {
+    let mut app = App::new();
+    // logger
+    app.gate_fn(|ctx, next| async move {
+      next().await?;
+      let rt = ctx.resp().await.must_get("x-response-time")?.to_owned();
+      info!("{} {} - {}", ctx.method().await, ctx.uri().await, rt);
+      Ok(())
+    });
+
+    // x-response-time
+    app.gate_fn(|mut ctx, next| async move {
+        let start = Instant::now();
+        next().await?;
+        let ms = start.elapsed().as_millis();
+        ctx.resp_mut().await.insert("x-response-time", format!("{}ms", ms))?;
+        Ok(())
+    });
+
+    // response
+    app.end(|mut ctx| async move {
+        ctx.write_text("Hello, World").await
+    });
+
+    app.listen("127.0.0.1:8000", |addr| {
+        info!("Server is listening on {}", addr)
+    })?
+    .await?;
+    Ok(())
+}
+```
+
+#### Kinds of Middlewares
+
+There are two kinds of middlewares, the one is functional middlewares, the another is trait middlewares.
+
+-  **Normal Functional Middlewares**
+
+A normal functional middleware is an object implements `Fn` trait:
+
+```rust
+use roa::core::{Context, Next, Result, State, Middleware};
+use std::future::Future;
+
+fn is_normal<S, F>(
+    middleware: impl 'static + Send + Sync + Fn(Context<S>, Next) -> F
+) -> impl Middleware<S>
+where S: State,
+      F: 'static + Send + Future<Output=Result> 
+{
+    middleware
+}
+
+is_normal(|_ctx: Context<()>, next| next());
+```
+
+Both of function pointers and closures are middlewares:
+
+```rust
+use roa::core::{Middleware, Context, Next, Result, State};
+
+fn is_middleware<S: State>(_: impl Middleware<S>) {}
+
+async fn function_ptr(_ctx: Context<()>, next: Next) -> Result {
+    next().await
+}
+
+// capture a variable to avoid matching lambda as function pointer.
+let x = 0;
+// moving is necessary to confirm closure is static.
+let closure = move |ctx: Context<()>, next: Next| async move {
+    let x = x;
+    next().await
+};
+
+is_middleware(function_ptr);
+is_middleware(closure);
+```
+
+- **Endpoints**
+
+Another kind of functional middlewares is endpoints,
+whose type is `fn<S, F>(Context<S>) -> F where F: 'static + Send + Future<Output=Result>`.
+
+Endpoints never invoke next middleware.
+
+```rust
+use roa::core::{Middleware, Context, Result, State};
+use std::future::Future;
+
+fn is_middleware<S: State>(_: impl Middleware<S>) {}
+
+async fn endpoint(_: Context<()>) -> Result {
+    Ok(())
+}
+// `fn(Context<()>) -> impl 'static + Send + Future<Output=Result>` is a function pointer
+// which returns value of a existential type.
+//
+// `fn<F>(Context<()>) -> F where F: 'static + Send + Future<Output=Result>` is a template.
+//
+// They are different!
+//
+// is_middleware(endpoint); compile fails!
+
+fn to_middleware<F>(middleware: fn(Context<()>) -> F) -> impl Middleware<()>
+where F: 'static + Send + Future<Output=Result> {
+    middleware
+}
+
+is_middleware(to_middleware(endpoint))
+```
+
+- **Trait Middlewares**
+
+A trait middleware is an object implementing trait `Middleware`.
+
+```rust
+use roa::core::{State, Middleware, async_trait, Context, Next, Result};
+use async_std::sync::Arc;
+use std::time::Instant;
+
+fn is_middleware(_: impl Middleware<()>) {}
+
+struct Logger;
+
+#[async_trait]
+impl <S: State> Middleware<S> for Logger {
+    async fn handle(self:Arc<Self>, ctx: Context<S>, next: Next) -> Result {
+        let start = Instant::now();
+        let result = next().await;
+        println!("time elapsed: {}ms", start.elapsed().as_millis());
+        result
+    }
+}
+
+is_middleware(Logger);
+```
+
+#### Error Handling
+
+You can catch or straightly throw out an error returned by next.
+
+```rust
+use roa::core::{App, throw, StatusCode};
+use async_std::task::spawn;
+use log::info;
+
+#[async_std::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    App::new()
+        .gate_fn(|ctx, next| async move {
+            // catch
+            if let Err(err) = next().await {
+                // teapot is ok
+                if err.status_code != StatusCode::IM_A_TEAPOT {
+                    return Err(err)
+                }
+            }
+            Ok(())
+        })
+        .gate_fn(|ctx, next| async move {
+            next().await?; // just throw
+            unreachable!()
+        })
+        .end(|_ctx| async move {
+            throw!(StatusCode::IM_A_TEAPOT, "I'm a teapot!")
+        })
+        .listen("127.0.0.1:8000", |addr| {
+            info!("Server is listening on {}", addr)
+        })?
+        .await?;
+    Ok(())
+}
+```
+
+- **error_handler**
+
+App has an error_handler to handle error thrown by the top middleware.
+This is the error_handler:
+
+```rust
+use roa::core::{Context, Error, Result, Model, ErrorKind};
+pub async fn error_handler<M: Model>(mut context: Context<M>, err: Error) -> Result {
+    // set status code to err.status_code.
+    context.resp_mut().await.status = err.status_code;
+    if err.expose {
+        // write err.message to response body if err.expose.
+        context.resp_mut().await.write_str(&err.message);
+    }
+    if err.kind == ErrorKind::ServerError {
+        // thrown to hyper
+        Err(err)
+    } else {
+        // caught
+        Ok(())
+    }
+}
+```
+
+Errors thrown by this error_handler will be handled by hyper.
+
+###
+
+### Context
 
 #### Deadlock
 
@@ -1285,4 +1216,30 @@ Storage, state, request and response are all guarded by a `RwLock`. In `Roa v0.4
 
 ### Runtime
 
+#### Graceful Shutdown
 
+Roa app runs on `hyper::Server`, which supports graceful shutdown.
+
+```rust,no_run
+use roa::core::App;
+use futures::channel::oneshot;
+
+#[async_std::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Prepare some signal for when the server should start shutting down...
+    let (tx, rx) = oneshot::channel::<()>();
+    let server = App::new()
+        .listen("127.0.0.1:8000", |addr| {
+            println!("Server is listening on {}", addr)
+        })?
+        .with_graceful_shutdown(async {
+            rx.await.ok();
+        });
+    // Await the `server` receiving the signal...
+    server.await;
+    
+    // And later, trigger the signal by calling `tx.send(())`.
+    let _ = tx.send(());
+    Ok(())
+}
+```
