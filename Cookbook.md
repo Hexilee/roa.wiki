@@ -77,7 +77,8 @@ There are some build-in endpoints in roa.
     Try to listen on a socket addr, return a server, and pass real addr to the callback.
 
     ```rust,no_run
-    use roa::core::App;
+    use roa::App;
+    use roa::preload::*;
     use std::error::Error;
 
     #[async_std::main]
@@ -97,7 +98,8 @@ There are some build-in endpoints in roa.
     Try to listen on a socket addr, return a server and the real addr it binds.
 
     ```rust,no_run
-    use roa::core::App;
+    use roa::App;
+    use roa::preload::*;
     use std::error::Error;
 
     #[async_std::main]
@@ -116,7 +118,8 @@ There are some build-in endpoints in roa.
     Try to listen on a random unused port of 127.0.0.1, return a server and the real addr it binds.
 
     ```rust,no_run
-    use roa::core::App;
+    use roa::App;
+    use roa::preload::*;
     use std::error::Error;
 
     #[async_std::main]
@@ -130,323 +133,211 @@ There are some build-in endpoints in roa.
     }
     ```
 
+### Status Code
 
+The status of response is `200 OK` by default. Roa provides two ways to change it.
 
-### Context
+- Normally set status code
 
-A structure to pass response, request and other data.
+    ```rust
+    use roa::{Context, Result};
+    use roa::http::StatusCode;
 
-- **Example**
-
-```rust
-use roa::core::App;
-use log::info;
-use async_std::fs::File;
-
-#[async_std::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let server = App::new()
-        .gate_fn(|ctx, next| async move {
-            info!("{} {}", ctx.method().await, ctx.uri().await);
-            next().await
-        })
-        .end(|mut ctx| async move {
-            ctx.resp_mut().await.write(File::open("assets/welcome.html").await?);
-            Ok(())
-        })
-        .listen("127.0.0.1:8000", |addr| {
-            info!("Server is listening on {}", addr)
-        })?;
-    server.await;
-    Ok(())
-}
-```
-
-There are too many build-in methods and extensions in `Context`, however, only the data passing will be talked about in this section.
-
-#### Storage
-
-There is a scoped storage in `Context`.
-
-```rust
-use roa::core::App;
-use async_std::task::spawn;
-use http::{StatusCode, Method};
-
-struct Symbol;
-struct AnotherSymbol;
-
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let (addr, server) = App::new()
-        .gate_fn(|mut ctx, next| async move {
-            ctx.store::<Symbol>("id", "1".to_owned()).await;
-            next().await
-        })
-        .end(|ctx| async move {
-            assert_eq!(1, ctx.load::<Symbol>("id").await.unwrap().parse::<i32>()?);
-            assert!(ctx.load::<AnotherSymbol>("id").await.is_none());
-            Ok(())
-        })
-        .run_local()?;
-    spawn(server);
-    let resp = reqwest::get(&format!("http://{}/path", addr)).await?;
-    assert_eq!(StatusCode::OK, resp.status());
-    Ok(())
-}
-```
-
-Each type has a namespace to store and load key-value pair in storage, you can define a type as a unique symbol, others cannot access this namespace without this symbol.
-
-This storage can only be used to store string key-value pair, like query pairs, router parameters, and parsed headers. 
-
-#### State 
-
-If you want to pass rust objects between middleware, you can use state.
-
-```rust
-use roa::core::{App, Model};
-use log::info;
-use async_std::task::spawn;
-use http::StatusCode;
-
-// define custom model
-struct AppModel {
-    default_id: u64,
-}
-
-// define custom state
-struct AppState {
-    id: u64,
-}
-
-impl AppModel {
-    fn new() -> Self {
-        Self {
-            default_id: 0,
-        }
+    async fn create(ctx: &mut Context) -> Result {
+        ctx.resp.status_code = StatusCode::CREATED;
+        Ok(())
     }
-}
+    ```
 
-// implement Model for custom model
-impl Model for AppModel {
-    type State = AppState;
-    fn new_state(&self) -> Self::State {
-        AppState {
-            id: self.default_id,
-        }
+- Throw status
+
+    You can throw a status to fail fast.
+
+    ```rust
+    use roa::{Context, Result, throw};
+    use roa::http::StatusCode;
+
+    async fn create(ctx: &mut Context) -> Result {
+        throw!(StatusCode::BAD_REQUEST)
     }
-}
+    ```
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // construct a new model and pass it to App.
-    let (addr, server) = App::new(AppModel::new())
-        .gate_fn(|mut ctx, next| async move {
-            ctx.state_mut().await.id = 1;
-            next().await
-        })
-        .end(|ctx| async move {
-            let id = ctx.state().await.id;
-            assert_eq!(1, id);
-            Ok(())
-        })
-        .run_local()?;
-    spawn(server);
-    let resp = reqwest::get(&format!("http://{}", addr)).await?;
-    assert_eq!(StatusCode::OK, resp.status());
-    Ok(())
-}
-```
+    Errors will be converted to `500 INTERNAL SERVER ERROR` by default:
 
-Each time a new context would be constructed, the `app.model.new_state` will be invoked to generate new state and pass it by context.
+    ```rust
+    use roa::{Context, Result};
 
-You can use `Context::state()` to get a immutable reference or `Context::state_mut()` to get a mutable reference.
+    async fn create(ctx: &mut Context) -> Result {
+        let id: usize = "x".parse()?; // fail, throw 500 INTERNAL SERVER ERROR
+        Ok(())
+    }
+    ```
 
-`Model` and `State` are both `()` by default, you can define custom model and state type by implement trait `Model` for your model.
+### Request
 
-- **constraint**
-
-You can constrain type of `State` in a common middlewares. 
+You can straightly access `method`, `uri` and `version` of request by field name or context method.
 
 ```rust
-use roa::core::{Context, State, Result, async_trait};
-use serde::Serialize;
-use serde::de::DeserializeOwned;
+use roa::{Context, Result};
 
-#[async_trait]
-trait Cache {
-    async fn store<B: Serialize>(&self, object: &B) -> Result;
-    
-    async fn load<B: DeserializeOwned>(&self, id: usize) -> Result<Option<B>>;
-}
-
-async fn cache_task<S>(ctx: Context<S>, next: Next) -> Result 
-where S: State + Cache
-{
-    // do some job
+async fn handle(ctx: &mut Context) -> Result {
+    let method = ctx.method();
+    let method = &ctx.req.method;
+    let uri = ctx.uri();
+    let uri = &ctx.req.uri;
+    let version = ctx.version();
+    let version = &ctx.req.version;
     unimplemented!()
 }
 ```
 
-### Body
+#### Headers
 
-The `roa::core` provides several methods to read/write body.
+- Header map
 
-```rust
-use roa::core::{Context, Result};
-use futures::AsyncReadExt;
-use futures::io::BufReader;
-use async_std::fs::File;
+    You can get a raw header map of request by field name.
 
-async fn get(mut ctx: Context<()>) -> Result {
-    // roa::core::Body implements futures::AsyncBufRead.
-    let mut data = String::new();
-    ctx.req_mut().await.read_to_string(&mut data).await?;
-    println!("data: {}", data);
+    ```rust
+    use roa::{Context, Result, throw};
+    use roa::http::header::HOST;
+    use roa::http::StatusCode;
 
-    ctx.resp_mut()
-       .await
-       // write object implementing futures::AsyncRead
-       .write(File::open("assets/author.txt").await?)
-       // write object implementing futures::AsyncBufRead
-       .write_buf(BufReader::new(File::open("assets/author.txt").await?))
-       .write_buf(b"Hello, World!".as_ref())
-       // write `impl ToString`
-       .write_str("I am Roa.")
-       // write `impl Into<Vec<u8>>`
-       .write_bytes(b"Hey Roa.".as_ref());
-    Ok(())
-}
-```
-
-These methods are useful, but they do not deal with headers, especially `Content-*` headers.
-
-The `PowerBody` provides more powerful methods to handle it. Add `use roa::body::PowerBody` or `use roa::preload::*` to use this extension.
-
-```rust
-use roa::core::{Context, Result};
-use roa::body::PowerBody;
-use serde::{Serialize, Deserialize};
-use askama::Template;
-use async_std::fs::File;
-use futures::io::BufReader;
-
-#[derive(Debug, Serialize, Deserialize, Template)]
-#[template(path = "user.html")]
-struct User {
-    id: u64,
-    name: String,
-}
-
-async fn get(mut ctx: Context<()>) -> Result {
-    // deserialize User from request automatically by Content-Type.
-    let mut user: User = ctx.read().await?;
-
-    // deserialize as json.
-    user = ctx.read_json().await?;
-
-    // deserialize as x-form-urlencoded.
-    user = ctx.read_form().await?;
-
-    // serialize object and write it to body,
-    // set "Content-Type"
-    ctx.write_json(&user).await?;
-
-    // open file and write it to body,
-    // set "Content-Type" and "Content-Disposition"
-    ctx.write_file("assets/welcome.html").await?;
-
-    // write text,
-    // set "Content-Type"
-    ctx.write_text("Hello, World!").await?;
-
-    // write object implementing AsyncBufRead,
-    // set "Content-Type"
-    ctx.write_octet(BufReader::new(File::open("assets/author.txt").await?)).await?;
-
-    // render html template, based on [askama](https://github.com/djc/askama).
-    // set "Content-Type"
-    ctx.render(&user).await?;
-    Ok(())
-}
-```
-### Header
-
-You can straightly use raw `http::header::HeaderMap` in roa,
-but you have to transfer value type between HeaderValue and string then
-deal with other errors (not `roa::core::Error`) by yourself.
-
-```rust
-use roa::core::{Context, Result, Error, StatusCode};
-use roa::core::header::{ORIGIN, CONTENT_TYPE};
-
-async fn get(mut ctx: Context<()>) -> Result {
-    if let Some(value) = ctx.req().await.headers.get(ORIGIN) {
-        // handle `ToStrError`
-        let origin = value.to_str().map_err(|_err| Error::new(StatusCode::BAD_REQUEST, "", true))?;
-        println!("origin: {}", origin);
+    async fn handle(ctx: &mut Context) -> Result {
+        // get a string value
+        let host = match ctx.req.headers.get(HOST).map(|value| value.to_str()) {
+            Some(Ok(host)) => host,
+            _ => throw!(StatusCode::BAD_REQUEST),
+        }
+        unimplemented!()
     }
-    // handle `InvalidHeaderValue`
-    ctx.resp_mut()
-       .await
-       .headers
-       .insert(
-           CONTENT_TYPE,
-           "text/plain".parse().map_err(|_err| Error::new(StatusCode::BAD_REQUEST, "", true))?
-       );
-    Ok(())
-}
-```
+    ```
 
-Dealing with errors is necessary but sometimes can be annoying.
+    Raw header map is a little difficult to use, it's not a good choice to deal with header value which is a pure string.
 
-If you are finding some simpler methods to deal with header value, `FriendlyHeaders` is suit for you. Add `use roa::header::FriendlyHeaders` or `use roa::preload::*` to use this extension.
+- Context::header
+
+    The another choice is the `header` method of context:
+
+    ```rust
+    use roa::{Context, Result, throw};
+    use roa::http::header::HOST;
+    use roa::http::StatusCode;
+
+    async fn handle(ctx: &mut Context) -> Result {
+        // get a string value
+        let host = match ctx.header(HOST) {
+            Some(Ok(host)) => host,
+            _ => throw!(StatusCode::BAD_REQUEST),
+        }
+        unimplemented!()
+    }
+    ```
+
+    It's a little easier to use, but still circumscribed.
+
+- FriendlyHeaders
+
+    `roa::header` provides a extension trait `FriendlyHeaders` to get and set headers more conveniently.
+
+    ```rust
+    use roa::{Context, Result};
+    use roa::http::header::HOST;
+
+    // import all extensions
+    use roa::preload::*;
+
+    async fn handle(ctx: &mut Context) -> Result {
+        // get a string value
+        let host = ctx.req.must_get(HOST)?;
+        unimplemented!()
+    }
+    ```
+
+    More methods:
+    - `get`: get optional header value.
+    - `get_all`: get the value list.
+    - `insert`: insert a header pair.
+    - `append`: append a header pair.
+
+#### Body
+
+- Reader
+
+    Read body as `futures::io::AsyncRead`.
+
+    ```rust
+    use roa::{Context, Result};
+    use futures::AsyncReadExt;
+
+    async fn handle(ctx: &mut Context) -> Result {
+        let mut data = String::new();
+        ctx.req.reader().read_to_string(&mut data).await?;
+        unimplemented!()
+    }
+    ```
+- Stream
+
+    Read body as `futures::stream::Stream<Item = io::Result<Bytes>>`.
+
+    ```rust
+    use roa::{Context, Result};
+
+    // an echo endpoint
+    async fn echo(ctx: &mut Context) -> Result {
+        let stream = ctx.req.stream();
+        ctx.resp.write_stream(stream);
+        unimplemented!()
+    }
+    ```
+
+- PowerBody
+
+    `roa::body` provides a extension trait `PowerBody` to read and write body more conveniently.
+
+    ```rust
+    use roa::{Context, Result};
+    use roa::preload::*;
+    use serde::Deserialize;
+
+    #[derive(Deserialize)]
+    struct User {
+        id: u64,
+        name: String,
+    }
+
+    // an echo endpoint
+    async fn handle(ctx: &mut Context) -> Result {
+        let data = ctx.read().await?; // get Vec<u8>
+        let user: User = ctx.read_json().await?; // deserialize from json
+        let user: User = ctx.read_form().await?; // deserialize from urlencoded form
+        unimplemented!()
+    }
+    ```
+
+#### Query
+
+`roa::query` provides a middleware `query_parser` and a extension `Query` to parse query and get query pairs.
 
 ```rust
-use roa::core::{Context, Result, StatusCode};
-use roa::core::header::{ORIGIN, CONTENT_TYPE};
-use roa::header::FriendlyHeaders;
+use roa::query::query_parser;
+use roa::{App, Context, Result};
+// import extension Query
+use roa::preload::*;
 
-async fn get(mut ctx: Context<()>) -> Result {
-    println!("origin: {}", ctx.req().await.must_get(ORIGIN)?);
-    ctx.resp_mut()
-       .await
-       .insert(CONTENT_TYPE, "text/plain")?;
+async fn handle(ctx: &mut Context) -> Result {
+    assert_eq!("Hexilee", &*ctx.must_query("name")?);
     Ok(())
 }
+
+let app = App::new().gate(query_parser).end(handle);
+
+// get `/?name=Hexilee`
 ```
 
-### Query
+### Response
 
-`roa::query` provides a middleware `query_parser` and a context extension `Query`.
-
-- **Example**
-
-```rust
-use roa::query::{query_parser, Query};
-use roa::core::{App, StatusCode};
-use async_std::task::spawn;
-
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let (addr, server) = App::new()
-        .gate(query_parser)
-        .end(|ctx| async move {
-            assert_eq!("Hexilee", ctx.must_query("name").await?.as_ref());
-            Ok(())
-        })
-        .run_local()?;
-    spawn(server);
-    let resp = reqwest::get(&format!("http://{}?name=Hexilee", addr)).await?;
-    assert_eq!(StatusCode::OK, resp.status());
-    Ok(())
-}
-```
-
-You can add `use roa::query::Query` or `use roa::preload::*` to use this extension.
-
-But attention please, this extension must be used in downstream of middleware `query_parser`, otherwise you cannot get expected query variable. 
+### Body
+#### Headers
 
 ### Router
 
