@@ -407,6 +407,7 @@ use roa::{throw, App, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use slab::Slab;
+use std::error::Error;
 use std::result::Result as StdResult;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -484,7 +485,7 @@ async fn delete_user(ctx: &mut Context<Database>) -> Result {
 }
 
 #[async_std::main]
-async fn main() -> StdResult<(), Box<dyn std::error::Error>> {
+async fn main() -> StdResult<(), Box<dyn Error>> {
     let router = Router::new()
         .on("/", post(create_user))
         .on("/:id", get(get_user).put(update_user).delete(delete_user));
