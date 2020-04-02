@@ -41,7 +41,7 @@ Locks are removed from the context now!
 
 In version 0.4, you may access the request method like this:
 
-```rust
+```rust,ignore
 let method = ctx.req().await.method.clone();
 ```
 
@@ -98,7 +98,7 @@ let app = App::new(State {id: 1}).end(endpoint);
 
 ### Generic context storage
 
-There is an individual storage in each context, you can store or load any static data in it.
+There is an individual storage in each context, you can store or load any data in it.
 
 ```rust
 use roa::{App, Context, Result, Next};
@@ -115,7 +115,7 @@ async fn end(ctx: &mut Context) -> Result {
     Ok(())
 }
 
-let app = App::new(()).gate(gate).end(end);
+let app = App::new().gate(gate).end(end);
 ```
 
 
@@ -174,16 +174,12 @@ async fn gate(ctx: &mut Context, next: Next<'_>') -> Result {
 Now roa supports tls, you can start a https server like this:
 
 ```rust
-use roa::{App, Context};
+use roa::App;
 use roa::tls::{TlsIncoming, ServerConfig, NoClientAuth, TlsListener};
 use roa::tls::internal::pemfile::{certs, rsa_private_keys};
 use std::fs::File;
 use std::io::BufReader;
 use std::error::Error;
-
-async fn end(_ctx: &mut Context) -> roa::Result {
-    Ok(())
-}
 
 #[async_std::main]
 async fn main() -> Result<(), Box<dyn Error>> {
@@ -195,7 +191,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
     
     config.set_single_cert(cert_chain, keys.remove(0))?;
     
-    let (addr, server) = App::new(()).end(end).bind_tls("127.0.0.1:0", config)?;
+    let (addr, server) = App::new()
+        .end("Hello, world")
+        .bind_tls("127.0.0.1:0", config)?;
     println!("Server is listening on {}", addr);
     server.await?;
     Ok(())
@@ -235,7 +233,7 @@ async fn main() -> Result<(), Box<dyn StdError>> {
             }),
         ),
     );
-    let app = App::new(())
+    let app = App::new()
         .gate(logger)
         .gate(Cors::new())
         .end(router.routes("/")?);
@@ -289,7 +287,7 @@ async fn post_file(ctx: &mut Context) -> roa::Result {
 #[async_std::main]
 async fn main() -> Result<(), Box<dyn StdError>> {
     let router = Router::new().on("/file", post(post_file));
-    let (addr, server) = App::new(()).end(router.routes("/")?).run()?;
+    let (addr, server) = App::new().end(router.routes("/")?).run()?;
     server.await?;
     Ok(())
 }
@@ -346,7 +344,7 @@ async fn query(ctx: &mut Context<State>) -> roa::Result {
 async fn main() -> Result<(), Box<dyn Error>> {
     let url = "postgres://fred:secret@localhost/test";
     let state = State::new(url).await?;
-    App::new(state)
+    App::state(state)
         .gate(query_parser)
         .end(query)
         .listen("127.0.0.1:0", |addr| {

@@ -1,6 +1,48 @@
 ## [Basic](#basic-1)
 
+* [Application](#application)
+    * [Endpoint](#endpoint)
+    * [Run](#run)
+* [Status Code](#status-code)
+* [Request](#request)
+    * [Headers](#headers)
+    * [Body](#body)
+    * [Query](#query)
+* [Response](#response)
+    * [Headers](#headers-1)
+    * [Body](#body-1)
+* [Router](#router)
+    * [Configure router](#configure-router)
+    * [Dynamic path](#dynamic-path)
+    * [Nested router](#nested-router)
+* [Authentication](#authentication)
+    * [Cookie](#cookie)
+    * [JWT](#jwt)
+* [Other Useful Extensions](#other-useful-extensions)
+    * [Compress](#compress)
+    * [Logger](#logger)
+    * [CORS](#cors)
+    * [Forward](#forward)
+
 ## [Advanced](#advanced-1)
+
+* [Middleware](#middleware)
+    * [Cascading](#cascading)
+    * [Status Handling](#status-handling)
+* [State and Storage](#state-and-storage)
+    * [State](#state)
+    * [Storage](#storage)
+* [Database](#database)
+    * [diesel](#diesel)
+    * [tokio-postgres](#tokio-postgres)
+* [Multipart](#multipart)
+* [GraphQL](#graphql)
+* [Protocol](#protocol)
+    * [Websocket](#websocket)
+    * [HTTPS](#https)
+* [Runtime](#runtime)
+    * [Executor](#executor)
+* [Graceful Shutdown](#graceful-shutdown)
 
 ## Basic
 
@@ -804,20 +846,446 @@ async fn get(ctx: Context<()>) -> Result {
 
 ### Middleware
 
-All code runs in middlewares.
+- Functional middleware
+
+    A functional middleware is an async function with signature: `async fn(&mut Context, Next<'_>) -> Result`.
+
+    ```rust
+    use roa::{App, Context, Next, Result};
+
+    async fn middleware(ctx: &mut Context, next: Next<'_>) -> Result {
+        next.await
+    }
+
+    let app = App::new().gate(middleware);
+    ```
+- Custom middleware
+
+    You can implement custom `Middleware` for other types.
+    ```rust
+    use roa::{App, Middleware, Context, Next, Result, async_trait};
+    use std::sync::Arc;
+    use std::time::Instant;
+
+    struct Logger;
+
+    #[async_trait(?Send)]
+    impl <'a> Middleware<'a> for Logger {
+        async fn handle(&'a self, ctx: &'a mut Context, next: Next<'a>) -> Result {
+            let start = Instant::now();
+            let result = next.await;
+            println!("time elapsed: {}ms", start.elapsed().as_millis());
+            result
+        }
+    }
+
+    let app = App::new().gate(Logger);
+    ```
+
+#### Cascading
+Like koajs, middleware suspends and passes control to "downstream" by invoking `next.await`.
+Then control flows back "upstream" when `next.await` returns.
+
+The following example responds with "Hello World",
+however first the request flows through the x-response-time and logging middleware to mark
+when the request started, then continue to yield control through the endpoint.
+When a middleware invokes next the function suspends and passes control to the next middleware or endpoint.
+After the endpoint is called,
+the stack will unwind and each middleware is resumed to perform
+its upstream behaviour.
+
+```rust
+use roa::{App, Context, Next};
+use roa::preload::*;
+use std::time::Instant;
+use log::info;
+
+let app = App::new()
+    .gate(logger)
+    .gate(x_response_time)
+    .end("Hello, World");
+
+async fn logger(ctx: &mut Context, next: Next<'_>) -> roa::Result {
+    next.await?;
+    let rt = ctx.must_get("x-response-time")?;
+    info!("{} {} - {}", ctx.method(), ctx.uri(), rt);
+    Ok(())
+}
+
+async fn x_response_time(ctx: &mut Context, next: Next<'_>) -> roa::Result {
+    let start = Instant::now();
+    next.await?;
+    let ms = start.elapsed().as_millis();
+    ctx.resp.headers.insert("x-response-time", format!("{}ms", ms).parse()?);
+    Ok(())
+}
+
+```
+
+#### Status Handling
+
+You can catch or straightly throw a status returned by next.
+
+```rust
+use roa::{App, Context, Next, status};
+use roa::preload::*;
+use roa::http::StatusCode;
+
+let app = App::new()
+    .gate(catch)
+    .gate(not_catch)
+    .end(status!(StatusCode::IM_A_TEAPOT, "I'm a teapot!"));
+
+async fn catch(_ctx: &mut Context, next: Next<'_>) -> roa::Result {
+    // catch
+    if let Err(status) = next.await {
+        // teapot is ok
+        if status.status_code != StatusCode::IM_A_TEAPOT {
+            return Err(status);
+        }
+    }
+    Ok(())
+}
+
+async fn not_catch(ctx: &mut Context, next: Next<'_>) -> roa::Result {
+    next.await?; // just throw
+    unreachable!()
+}
+
+```
+
+- Uncaught status
+
+There is an status handler to handle uncaught status in app.
+
+```rust
+use roa::{Context, Status};
+pub fn status_handler<S>(ctx: &mut Context<S>, status: Status) {
+    ctx.resp.status = status.status_code;
+    if status.expose {
+        ctx.resp.write(status.message);
+    } else {
+        log::error!("{}", status);
+    }
+}
+```
+
+### State and Storage
+
+Roa provides two solutions to pass data between middlewares and endpoint.
+
+#### State
+
+Use `App::state` method to initialize an app with a state.
+
+The `app.state` will be cloned and passed by context when a request inbounds. 
+You can access state by context,
+
+```rust
+use roa::{App, Context, Next, Result};
+use roa::http::StatusCode;
+
+#[derive(Clone)]
+struct State {
+    id: u64,
+}
+
+let app = App::state(State { id: 0 }).gate(gate).end(end);
+
+async fn gate(ctx: &mut Context<State>, next: Next<'_>) -> Result {
+    ctx.id = 1;
+    next.await
+}
+
+async fn end(ctx: &mut Context<State>) -> Result {
+    let id = ctx.id;
+    assert_eq!(1, id);
+    Ok(())
+}
+```
+
+#### Storage
+
+There is an individual storage in each context, you can store or load any data in it.
+
+```rust
+use roa::{App, Context, Result, Next};
+
+struct Data(i32);
+
+async fn gate(ctx: &mut Context, next: Next<'_>) -> Result {
+    ctx.store("id", Data(1));
+    next.await
+}
+
+async fn end(ctx: &mut Context) -> Result {
+    assert_eq!(1, ctx.load::<Data>("id").unwrap().0);
+    Ok(())
+}
+
+let app = App::new().gate(gate).end(end);
+```
+
+- scope
+
+    You can store data in a private scope, 
+    then other middlewares or endpoint cannot access it straightly.
+
+    ```rust
+    use roa::{App, Context, Result, Next};
+
+    struct Scope;
+
+    struct Data(i32);
+
+    async fn gate(ctx: &mut Context, next: Next<'_>) -> Result {
+        ctx.store_scoped(Scope, "id", Data(1));
+        next.await
+    }
+
+    async fn end(ctx: &mut Context) -> Result {
+        assert_eq!(1, ctx.load_scoped::<Scope, Data>("id").unwrap().0);
+        Ok(())
+    }
+
+    let app = App::new().gate(gate).end(end);
+    ```
 
 ### Database
 #### diesel
+
+The roa-diesel crate provides integration of diesel, please refer to [docs](https://docs.rs/roa-diesel) or [integration example](https://github.com/Hexilee/roa/tree/master/integration/diesel-example) for more details.
+
 #### tokio-postgres
 
-### API
-#### GraphQL
+The roa-pg crate provides integration of tokio-postgres. A simple query service:
+
+```rust,no_run
+use roa::{App, Context, throw};
+use roa::http::StatusCode;
+use roa_pg::{connect, Client};
+use std::sync::Arc;
+use std::error::Error;
+use roa::query::query_parser;
+use roa::preload::*;
+use async_std::task::spawn;
+
+#[derive(Clone)]
+struct State {
+    pg: Arc<Client>
+}
+
+impl State {
+    pub async fn new(pg_url: &str) -> Result<Self, Box<dyn Error>> {
+        let (client, conn) = connect(&pg_url.parse()?).await?;
+        spawn(conn);
+        Ok(Self {pg: Arc::new(client)})
+    }
+}
+
+async fn query(ctx: &mut Context<State>) -> roa::Result {
+    let id: u32 = ctx.must_query("id")?.parse()?;
+    match ctx.pg.query_opt("SELECT * FROM user WHERE id=$1", &[&id]).await? {
+        Some(row) => {
+            let value: String = row.get(0);
+            ctx.write(value);
+            Ok(())
+        }
+        None => throw!(StatusCode::NOT_FOUND),
+    }
+}
+
+#[async_std::main]
+async fn main() -> Result<(), Box<dyn Error>> {
+    let url = "postgres://fred:secret@localhost/test";
+    let state = State::new(url).await?;
+    App::state(state)
+        .gate(query_parser)
+        .end(query)
+        .listen("127.0.0.1:0", |addr| {
+            println!("Server is listening on {}", addr)
+        })?.await?;
+    Ok(())
+}
+```
+
+### Multipart
+
+The roa-multipart crate provides support for multipart form. A file uploading service:
+
+```rust,no_run
+use async_std::fs::File;
+use async_std::io;
+use async_std::path::Path;
+use futures::stream::TryStreamExt;
+use futures::StreamExt;
+use roa::http::StatusCode;
+use roa::tcp::Listener;
+use roa::router::{Router, post};
+use roa::{throw, App, Context};
+use roa_multipart::MultipartForm;
+use std::error::Error as StdError;
+
+async fn post_file(ctx: &mut Context) -> roa::Result {
+    let mut form = ctx.form();
+    while let Some(item) = form.next().await {
+        let field = item?;
+        match field.content_disposition() {
+            None => throw!(StatusCode::BAD_REQUEST, "content disposition not set"),
+            Some(content_disposition) => match content_disposition.get_filename() {
+                None => continue, // ignore non-file field
+                Some(filename) => {
+                    let path = Path::new("./upload");
+                    let mut file = File::create(path.join(filename)).await?;
+                    io::copy(&mut field.into_async_read(), &mut file).await?;
+                }
+            },
+        }
+    }
+    Ok(())
+}
+
+#[async_std::main]
+async fn main() -> Result<(), Box<dyn StdError>> {
+    let router = Router::new().on("/file", post(post_file));
+    App::new()
+        .end(router.routes("/")?)
+        .listen("127.0.0.1:8000", |addr| {
+            println!("Server is listening on {}", addr);
+        })?
+        .await?;
+    Ok(())
+}
+```
+
+### GraphQL
+
+The roa-juniper crate provides integration of juniper. However, you cannot get it from crates.io until juniper v0.14.3 is published.
+
+You can preview this feature in [integration-example](https://github.com/Hexilee/roa/tree/master/integration/juniper-example).
 
 ### Protocol
 #### Websocket
+
+Roa supports websocket when `feature = "websocket"` is enabled. An echo service:
+
+```rust,no_run
+use futures::StreamExt;
+use roa::http::Method;
+use log::{error, info};
+use roa::cors::Cors;
+use roa::logger::logger;
+use roa::preload::*;
+use roa::router::{allow, Router};
+use roa::websocket::Websocket;
+use roa::App;
+use std::error::Error as StdError;
+
+#[async_std::main]
+async fn main() -> Result<(), Box<dyn StdError>> {
+    let router = Router::new().on(
+        "/chat",
+        allow(
+            [Method::GET],
+            Websocket::new(|_ctx, stream| async move {
+                let (write, read) = stream.split();
+                if let Err(err) = read.forward(write).await {
+                    error!("forward err: {}", err);
+                }
+            }),
+        ),
+    );
+    let app = App::new()
+        .gate(logger)
+        .gate(Cors::new())
+        .end(router.routes("/")?);
+    app.listen("127.0.0.1:8000", |addr| {
+        info!("Server is listening on {}", addr)
+    })?
+    .await?;
+    Ok(())
+}
+
+```
+
 #### HTTPS 
 
+Roa supports tls when `feature = "tls"` is enabled, you can start a https server like this:
+
+```rust,no_run
+use roa::App;
+use roa::tls::{TlsIncoming, ServerConfig, NoClientAuth, TlsListener};
+use roa::tls::internal::pemfile::{certs, rsa_private_keys};
+use std::fs::File;
+use std::io::BufReader;
+use std::error::Error;
+
+#[async_std::main]
+async fn main() -> Result<(), Box<dyn Error>> {
+    let mut config = ServerConfig::new(NoClientAuth::new());
+    let mut cert_file = BufReader::new(File::open("path/to/cert.pem")?);
+    let mut key_file = BufReader::new(File::open("path/to/key.pem")?);
+    let cert_chain = certs(&mut cert_file).unwrap();
+    let mut keys = rsa_private_keys(&mut key_file).unwrap();
+    
+    config.set_single_cert(cert_chain, keys.remove(0))?;
+    
+    let (addr, server) = App::new()
+        .end("Hello, world")
+        .bind_tls("127.0.0.1:0", config)?;
+    println!("Server is listening on {}", addr);
+    server.await?;
+    Ok(())
+}
+```
+
 ### Runtime
+
+- Async-std
+
+    Roa framework use async runtime and TcpStream of [async-std](https://github.com/async-rs/async-std) by default. You can disable this feature in Cargo.toml.
+
+    ```toml
+    roa = { version = "0.5.0-rc", default-features = false }
+    ```
+
+- Tokio
+
+    The roa-tokio crate provides [tokio](https://github.com/tokio-rs/tokio)-based async runtime and TcpStream, you can use it like this:
+
+    ```rust,no_run
+    use roa::http::StatusCode;
+    use roa::{App, Context};
+    use roa_tokio::{TcpIncoming, Exec};
+    use std::error::Error;
+
+    async fn end(_ctx: &mut Context) -> roa::Result {
+        Ok(())
+    }
+
+    #[tokio::main]
+    async fn main() -> Result<(), Box<dyn Error>> {
+        let app = App::with_exec((), Exec).end(end);
+        let incoming = TcpIncoming::bind("127.0.0.1:0")?;
+        println!("server is listening on {}", incoming.local_addr());
+        app.accept(incoming).await?;
+        Ok(())
+    }
+    ```
+
+#### Executor
+
+You can access the global executor by context.
+
+```rust
+use roa::{Context, Result};
+
+async fn endpoint(ctx: &mut Context) -> Result {
+    let id = ctx.exec.spawn(async {1i32}).await;
+    let words = ctx.exec.spawn_blocking(|| "Hello, world!").await;
+    Ok(())
+}
+```
 
 ### Graceful Shutdown
 
@@ -833,16 +1301,16 @@ use std::error::Error;
 async fn main() -> Result<(), Box<dyn Error>> {
     // Prepare some signal for when the server should start shutting down...
     let (tx, rx) = oneshot::channel::<()>();
-    let server = App::new()
+    App::new()
         .end("Hello, world")
         .listen("127.0.0.1:8000", |addr| {
             println!("Server is listening on {}", addr)
         })?
         .with_graceful_shutdown(async {
             rx.await.ok();
-        });
+        })
+        .await?;
     // Await the `server` receiving the signal...
-    server.await?;
     
     // And later, trigger the signal by calling `tx.send(())`.
     let _ = tx.send(());
