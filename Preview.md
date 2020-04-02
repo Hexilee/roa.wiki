@@ -41,7 +41,7 @@ Locks are removed from the context now!
 
 In version 0.4, you may access the request method like this:
 
-```rust,ignore
+```rust
 let method = ctx.req().await.method.clone();
 ```
 
@@ -91,7 +91,7 @@ async fn endpoint(ctx: &mut Context<State>) -> Result {
 }
 
 // init state with id=1
-let app = App::new(State {id: 1}).end(endpoint);
+let app = App::state(State {id: 1}).end(endpoint);
 ```
 
 
@@ -103,7 +103,7 @@ There is an individual storage in each context, you can store or load any data i
 ```rust
 use roa::{App, Context, Result, Next};
 
-struct Data(1);
+struct Data(i32);
 
 async fn gate(ctx: &mut Context, next: Next<'_>) -> Result {
     ctx.store("id", Data(1));
@@ -128,8 +128,8 @@ Now you can access global executor by context.
 use roa::{Context, Result};
 
 async fn endpoint(ctx: &mut Context) -> Result {
-    let id = ctx.spwan(async {1}).await;
-    let words = ctx.spawn_blocking(|| "Hello, world!").await;
+    let id = ctx.exec.spawn(async {1i32}).await;
+    let words = ctx.exec.spawn_blocking(|| "Hello, world!").await;
     Ok(())
 }
 ```
@@ -144,12 +144,10 @@ Now all errors will be cast to `Status(500 INTERNAL SERVER ERROR)` by default, y
 use roa::{Context, Result};
 
 async fn endpoint(ctx: &mut Context) -> Result {
-    let id: usize = "1".parse()?;
-    Ok(())
+    let id: usize = "x".parse()?;
+    unreachable!()
 }
 ```
-
-
 
 ### Future next
 
@@ -166,134 +164,20 @@ async fn gate(ctx: &mut Context, next: Next<'_>') -> Result {
 ```
 
 
-
 ##  Extensions
 
 ### TLS support
 
-Now roa supports tls, you can start a https server like this:
-
-```rust
-use roa::App;
-use roa::tls::{TlsIncoming, ServerConfig, NoClientAuth, TlsListener};
-use roa::tls::internal::pemfile::{certs, rsa_private_keys};
-use std::fs::File;
-use std::io::BufReader;
-use std::error::Error;
-
-#[async_std::main]
-async fn main() -> Result<(), Box<dyn Error>> {
-    let mut config = ServerConfig::new(NoClientAuth::new());
-    let mut cert_file = BufReader::new(File::open("path/to/cert.pem")?);
-    let mut key_file = BufReader::new(File::open("path/to/key.pem")?);
-    let cert_chain = certs(&mut cert_file).unwrap();
-    let mut keys = rsa_private_keys(&mut key_file).unwrap();
-    
-    config.set_single_cert(cert_chain, keys.remove(0))?;
-    
-    let (addr, server) = App::new()
-        .end("Hello, world")
-        .bind_tls("127.0.0.1:0", config)?;
-    println!("Server is listening on {}", addr);
-    server.await?;
-    Ok(())
-}
-```
-
-
+Now roa supports tls, refer to [cookbook](https://github.com/Hexilee/roa/wiki/Cookbook#https) for more details.
 
 ### Websocket support
 
-Now roa supports websocket. An echo service:
-
-```rust
-use futures::StreamExt;
-use http::Method;
-use log::{error, info};
-use roa::cors::Cors;
-use roa::logger::logger;
-use roa::preload::*;
-use roa::router::{allow, Router};
-use roa::websocket::Websocket;
-use roa::App;
-use std::error::Error as StdError;
-
-#[async_std::main]
-async fn main() -> Result<(), Box<dyn StdError>> {
-    pretty_env_logger::init();
-    let router = Router::new().on(
-        "/chat",
-        allow(
-            [Method::GET],
-            Websocket::new(|_ctx, stream| async move {
-                let (write, read) = stream.split();
-                if let Err(err) = read.forward(write).await {
-                    error!("forward err: {}", err);
-                }
-            }),
-        ),
-    );
-    let app = App::new()
-        .gate(logger)
-        .gate(Cors::new())
-        .end(router.routes("/")?);
-    app.listen("127.0.0.1:8000", |addr| {
-        info!("Server is listening on {}", addr)
-    })?
-    .await?;
-    Ok(())
-}
-
-```
-
+Now roa supports websocket, refer to [cookbook](https://github.com/Hexilee/roa/wiki/Cookbook#websocket) for more details.
 
 
 ### Multipart form support
 
-Now roa supports multipart form. A file uploading service:
-
-```rust
-use async_std::fs::File;
-use async_std::io;
-use async_std::path::Path;
-use futures::stream::TryStreamExt;
-use futures::StreamExt;
-use roa::http::StatusCode;
-use roa::tcp::Listener;
-use roa::router::{Router, post};
-use roa::{throw, App, Context};
-use roa_multipart::MultipartForm;
-use std::error::Error as StdError;
-
-async fn post_file(ctx: &mut Context) -> roa::Result {
-    let mut form = ctx.form();
-    while let Some(item) = form.next().await {
-        let field = item?;
-        match field.content_disposition() {
-            None => throw!(StatusCode::BAD_REQUEST, "content disposition not set"),
-            Some(content_disposition) => match content_disposition.get_filename() {
-                None => continue, // ignore non-file field
-                Some(filename) => {
-                    let path = Path::new("./upload");
-                    let mut file = File::create(path.join(filename)).await?;
-                    io::copy(&mut field.into_async_read(), &mut file).await?;
-                }
-            },
-        }
-    }
-    Ok(())
-}
-
-#[async_std::main]
-async fn main() -> Result<(), Box<dyn StdError>> {
-    let router = Router::new().on("/file", post(post_file));
-    let (addr, server) = App::new().end(router.routes("/")?).run()?;
-    server.await?;
-    Ok(())
-}
-```
-
-
+Now roa supports multipart form, refer to [cookbook](https://github.com/Hexilee/roa/wiki/Cookbook#multipart) for more details.
 
 ## Integration
 
@@ -303,57 +187,7 @@ The roa-diesel crate provides integration of diesel, please refer to [docs](http
 
 ### Tokio-postgres
 
-The roa-pg crate provides integration of tokio-postgres. A simple query service:
-
-```rust
-use roa::{App, Context, throw};
-use roa::http::StatusCode;
-use roa_pg::{connect, Client};
-use std::sync::Arc;
-use std::error::Error;
-use roa::query::query_parser;
-use roa::preload::*;
-use async_std::task::spawn;
-
-#[derive(Clone)]
-struct State {
-    pg: Arc<Client>
-}
-
-impl State {
-    pub async fn new(pg_url: &str) -> Result<Self, Box<dyn Error>> {
-        let (client, conn) = connect(&pg_url.parse()?).await?;
-        spawn(conn);
-        Ok(Self {pg: Arc::new(client)})
-    }
-}
-
-async fn query(ctx: &mut Context<State>) -> roa::Result {
-    let id: u32 = ctx.must_query("id")?.parse()?;
-    match ctx.pg.query_opt("SELECT * FROM user WHERE id=$1", &[&id]).await? {
-        Some(row) => {
-            let value: String = row.get(0);
-            ctx.write(value);
-            Ok(())
-        }
-        None => throw!(StatusCode::NOT_FOUND),
-    }
-}
-
-#[async_std::main]
-async fn main() -> Result<(), Box<dyn Error>> {
-    let url = "postgres://fred:secret@localhost/test";
-    let state = State::new(url).await?;
-    App::state(state)
-        .gate(query_parser)
-        .end(query)
-        .listen("127.0.0.1:0", |addr| {
-            println!("Server is listening on {}", addr)
-        })?.await?;
-    Ok(())
-}
-```
-
+The roa-pg crate provides integration of tokio-postgres, refer to [cookbook](https://github.com/Hexilee/roa/wiki/Cookbook#tokio-postgres) for more details.
 
 
 ### Juniper
@@ -374,27 +208,10 @@ roa = { version = "0.5.0-rc", default-features = false}
 
 ### Tokio
 
-The roa-tokio crate provides [tokio](https://github.com/tokio-rs/tokio)-based async runtime and TcpStream, you can use it like this:
+The roa-tokio crate provides [tokio](https://github.com/tokio-rs/tokio)-based async runtime and TcpStream.
 
-```rust
-use roa::http::StatusCode;
-use roa::{App, Context};
-use roa_tokio::{TcpIncoming, Exec};
-use std::error::Error;
+Refer to [cookbook](https://github.com/Hexilee/roa/wiki/Cookbook#runtime) for more details.
 
-async fn end(_ctx: &mut Context) -> roa::Result {
-    Ok(())
-}
-
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn Error>> {
-    let app = App::with_exec((), Exec).end(end);
-    let incoming = TcpIncoming::bind("127.0.0.1:0")?;
-    println!("server is listening on {}", incoming.local_addr());
-    app.accept(incoming).await?;
-    Ok(())
-}
-```
 
 
 
