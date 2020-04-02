@@ -13,29 +13,30 @@ Table of Contents
 =================
 
 * [Core](#core)
-   * [Lockless context](#lockless-context)
-   * [Rc-less middleware](#rc-less-middleware)
-   * [Out-of-the-box State](#out-of-the-box-state)
-   * [Generic context storage](#generic-context-storage)
-   * [Default error code](#default-error-code)
-   * [Future next](#future-next)
+    * [Lockless Context](#lockless-context)
+    * [Rc-less Middleware](#rc-less-middleware)
+    * [Out-of-the-box State](#out-of-the-box-state)
+    * [Generic Context Storage](#generic-context-storage)
+    * [Global Executor](#global-executor)
+    * [Default Error Code](#default-error-code)
+    * [Future Next](#future-next)
 * [Extensions](#extensions)
-   * [TLS support](#tls-support)
-   * [Websocket support](#websocket-support)
-   * [Multipart form support](#multipart-form-support)
+    * [TLS Support](#tls-support)
+    * [Websocket Support](#websocket-support)
+    * [Multipart Form Support](#multipart-form-support)
 * [Integration](#integration)
-   * [Diesel](#diesel)
-   * [Tokio-postgres](#tokio-postgres)
-   * [Juniper](#juniper)
+    * [Diesel](#diesel)
+    * [Tokio-postgres](#tokio-postgres)
+    * [Juniper](#juniper)
 * [Runtime](#runtime)
-   * [Async-std](#async-std)
-   * [Tokio](#tokio)
+    * [Async-std](#async-std)
+    * [Tokio](#tokio)
 
 
 
 ## Core
 
-### Lockless context
+### Lockless Context
 
 Locks are removed from the context now!
 
@@ -53,7 +54,7 @@ let method = &ctx.req.method;
 
 All public fields of context can be accessed by field name. 
 
-### Rc-less middleware
+### Rc-less Middleware
 
 In version 0.4, both of middleware itself and context need to be boxed by Rc/Arc before they are passed to`handle` method of `Middleware` (or  `call` method of `Endpoint`).
 
@@ -96,7 +97,7 @@ let app = App::state(State {id: 1}).end(endpoint);
 
 
 
-### Generic context storage
+### Generic Context Storage
 
 There is an individual storage in each context, you can store or load any data in it.
 
@@ -120,7 +121,7 @@ let app = App::new().gate(gate).end(end);
 
 
 
-### Global executor
+### Global Executor
 
 Now you can access global executor by context.
 
@@ -136,7 +137,7 @@ async fn endpoint(ctx: &mut Context) -> Result {
 
 
 
-### Default error code
+### Default Error Code
 
 Now all errors will be cast to `Status(500 INTERNAL SERVER ERROR)` by default, you can straightly throw unexpected errors!
 
@@ -149,7 +150,7 @@ async fn endpoint(ctx: &mut Context) -> Result {
 }
 ```
 
-### Future next
+### Future Next
 
 In version 0.4, you may call the next middleware by `next().await`. However, as future in rust won't be executed until you poll(await), it's more reasonable if next is a future rather than a function.
 
@@ -166,16 +167,16 @@ async fn gate(ctx: &mut Context, next: Next<'_>') -> Result {
 
 ##  Extensions
 
-### TLS support
+### TLS Support
 
 Now roa supports tls, refer to [cookbook](https://github.com/Hexilee/roa/wiki/Cookbook#https) for more details.
 
-### Websocket support
+### Websocket Support
 
 Now roa supports websocket, refer to [cookbook](https://github.com/Hexilee/roa/wiki/Cookbook#websocket) for more details.
 
 
-### Multipart form support
+### Multipart Form Support
 
 Now roa supports multipart form, refer to [cookbook](https://github.com/Hexilee/roa/wiki/Cookbook#multipart) for more details.
 

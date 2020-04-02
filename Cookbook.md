@@ -33,8 +33,8 @@
     * [State](#state)
     * [Storage](#storage)
 * [Database](#database)
-    * [diesel](#diesel)
-    * [tokio-postgres](#tokio-postgres)
+    * [Diesel](#diesel)
+    * [Tokio-postgres](#tokio-postgres)
 * [Multipart](#multipart)
 * [GraphQL](#graphql)
 * [Protocol](#protocol)
@@ -1052,11 +1052,11 @@ let app = App::new().gate(gate).end(end);
     ```
 
 ### Database
-#### diesel
+#### Diesel
 
 The roa-diesel crate provides integration of diesel, please refer to [docs](https://docs.rs/roa-diesel) or [integration example](https://github.com/Hexilee/roa/tree/master/integration/diesel-example) for more details.
 
-#### tokio-postgres
+#### Tokio-postgres
 
 The roa-pg crate provides integration of tokio-postgres. A simple query service:
 
