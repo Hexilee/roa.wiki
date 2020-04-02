@@ -204,7 +204,7 @@ You can preview this feature in [integration-example](https://github.com/Hexilee
 Roa framework use async runtime and TcpStream of [async-std](https://github.com/async-rs/async-std) by default. You can disable this feature in Cargo.toml.
 
 ```toml
-roa = { version = "0.5.0-rc", default-features = false}
+roa = { version = "0.5.0", default-features = false}
 ```
 
 ### Tokio

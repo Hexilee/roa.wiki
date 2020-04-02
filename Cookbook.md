@@ -559,7 +559,7 @@ Roa provides two solutions for authentication.
 > `feature = "cookies"` is required.
 > 
 > ```toml
-> roa = { version = "0.5.0-rc", features = ["cookies"] }
+> roa = { version = "0.5.0", features = ["cookies"] }
 > ```
 > 
 
@@ -605,7 +605,7 @@ async fn login(ctx: &mut Context) -> Result {
 > `feature = "jwt"` is required.
 > 
 > ```toml
-> roa = { version = "0.5.0-rc", features = ["jwt"] }
+> roa = { version = "0.5.0", features = ["jwt"] }
 > ```
 > 
 
@@ -707,7 +707,7 @@ async fn delete_user(ctx: &mut Context) -> Result {
 > `feature = "compress"` is required.
 > 
 > ```toml
-> roa = { version = "0.5.0-rc", features = ["compress"] }
+> roa = { version = "0.5.0", features = ["compress"] }
 > ```
 
 ```rust
@@ -1246,7 +1246,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     Roa framework use async runtime and TcpStream of [async-std](https://github.com/async-rs/async-std) by default. You can disable this feature in Cargo.toml.
 
     ```toml
-    roa = { version = "0.5.0-rc", default-features = false }
+    roa = { version = "0.5.0", default-features = false }
     ```
 
 - Tokio

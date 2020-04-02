@@ -10,11 +10,11 @@ publish = false
 [dev-dependencies]
 doc-comment = "0.3.3"
 async-std = { version = "1.5.0", features = ["attributes"] }
-roa = { version = "0.5.0-rc", features = ["full"] }
-roa-diesel = "0.5.0-rc"
-roa-pg = "0.5.0-rc"
-roa-tokio = "0.5.0-rc"
-roa-multipart = "0.5.0-rc"
+roa = { version = "0.5.0", features = ["full"] }
+roa-diesel = "0.5.0"
+roa-pg = "0.5.0"
+roa-tokio = "0.5.0"
+roa-multipart = "0.5.0"
 roa-juniper = { git = "https://github.com/Hexilee/roa" }
 slab = "0.4.2"
 serde = { version = "1", features = ["derive"] }
