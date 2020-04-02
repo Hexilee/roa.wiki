@@ -19,3 +19,5 @@ roa-juniper = { git = "https://github.com/Hexilee/roa" }
 slab = "0.4.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+futures = "0.3.4"
+bytes = "0.5.4"

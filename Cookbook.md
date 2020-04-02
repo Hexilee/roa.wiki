@@ -107,7 +107,7 @@ There are some build-in endpoints in roa.
         let (addr, server) = App::new()
             .end("Hello, world")
             .bind("127.0.0.1:8000")?;
-        println!("Server is listening on {}", addr)    
+        println!("Server is listening on {}", addr);
         server.await?;
         Ok(())
     }
@@ -127,7 +127,7 @@ There are some build-in endpoints in roa.
         let (addr, server) = App::new()
             .end("Hello, world")
             .run()?;
-        println!("Server is listening on {}", addr)    
+        println!("Server is listening on {}", addr);
         server.await?;
         Ok(())
     }
@@ -207,7 +207,7 @@ async fn handle(ctx: &mut Context) -> Result {
         let host = match ctx.req.headers.get(HOST).map(|value| value.to_str()) {
             Some(Ok(host)) => host,
             _ => throw!(StatusCode::BAD_REQUEST),
-        }
+        };
         unimplemented!()
     }
     ```
@@ -228,7 +228,7 @@ async fn handle(ctx: &mut Context) -> Result {
         let host = match ctx.get(HOST) {
             Some(host) => host,
             _ => throw!(StatusCode::BAD_REQUEST),
-        }
+        };
 
         // must get, otherwise throw a 400 BAD REQUEST
         let host = ctx.must_get(HOST)?;
@@ -339,7 +339,7 @@ async fn handle(ctx: &mut Context) -> Result {
     let location = "/target".parse()?;
 
     // or static parse
-    let location = HeaderValue::from_static("/target");
+    // let location = HeaderValue::from_static("/target");
 
     ctx.resp.headers.insert(LOCATION, location);
 
@@ -428,30 +428,24 @@ async fn get(ctx: &mut Context) -> Result {
 #### Configure router
 
 ```rust
-use roa::core::{Context, Result, App};
-use roa::router::Router;
+use roa::{Context, Result, App};
+use roa::router::{Router, get, allow, deny};
+use roa::query::query_parser;
+use roa::http::Method;
 
-let mut router = Router::new();
-
-async fn get(ctx: Context<()>) -> Result {
+async fn create(ctx: &mut Context) -> Result {
     unimplemented!()
 }
 
-// use a middleware
-router.gate_fn(|ctx, next| async move { next().await });
+let router = Router::new()
+    .gate(query_parser) // use middleware
+    .on("/hello", "Hello, world") // allow all http method on /hello
+    .on("/resources", allow([Method::GET, Method::POST], "Hello, world")) // allow get and post
+    .on("/dangerous", deny([Method::POST, Method::PUT], create)) // deny post and put
+    .on("/api", get("Hello, world").post(create)); // dispatch by http method
 
-// register a function
-router.get("/welcome.html", get);
 
-// register a lambda
-router.post("/create-resource", |ctx| async move { Ok(()) });
-
-// register on all methods
-router.all("/all", |ctx| async move { Ok(()) });
-
-let mut app = App::new();
-
-app.gate(router.routes("/prefix")?);
+let app = App::new().end(router.routes("/prefix").unwrap());
 ```
 
 #### Dynamic path
@@ -459,16 +453,17 @@ app.gate(router.routes("/prefix")?);
 Routers can route on dynamic path.
 
 ```rust
-use roa::core::{Context, Result, App};
+use roa::{Context, Result, App};
 use roa::router::Router;
+use roa::preload::*;
 
-let mut router = Router::new();
-
-async fn segment_variable(ctx: Context<()>) -> Result {
+async fn segment_variable(ctx: &mut Context) -> Result {
+    let name = ctx.must_param("file")?;
     unimplemented!()
 }
 
-async fn wildcard(ctx: Context<()>) -> Result {
+async fn wildcard(ctx: &mut Context) -> Result {
+    let path = ctx.must_param("file")?;
     unimplemented!()
 }
 
@@ -476,74 +471,40 @@ async fn wildcard(ctx: Context<()>) -> Result {
 // one variable can only match one path segment.
 // "/welcome.html" is matched.
 // "/dir/welcome.html" is not matched.
-router.get("/:file", segment_variable);
+let router = Router::new().
+    on("/:file", segment_variable);
 
 // wildcard variable
 // "/welcome.html" is matched.
 // "/dir/welcome.html" is also matched.
-router.post("/*{file}", |ctx| async move { Ok(()) });
-
-let mut app = App::new();
-
-app.gate(router.routes("/static")?);
+let router = Router::new().
+    on("/*{file}", wildcard);
 ```
-
-- **Get router parameter**
-
-To get variables in router, add `use roa::router::RouterParam` or `use roa::preload::*` to use this extension.
-
-```rust
-use roa::core::{Context, Result, App};
-use roa::router::Router;
-use roa::preload::*;
-use serde_json::json;
-
-let mut router = Router::new();
-
-async fn get(mut ctx: Context<()>) -> Result {
-    let id: u64 = ctx.must_param("id").await?.parse()?;
-    ctx.write_json(&json!({"id": id})).await
-}
-
-router.get("/:id", get);
-
-let mut app = App::new();
-
-app.gate(router.routes("/user")?);
-```
-
-Now, getting path `/user/0` will receive `{"id": 0}`
 
 #### Nested router
 
 Routers can be nested.
 
 ```rust
-use roa::core::{Context, Result, App};
-use roa::router::Router;
+use roa::{Context, Result, App};
+use roa::router::{Router, get};
 use roa::preload::*;
 use serde_json::json;
 
-let mut router = Router::new();
-
-let mut user_router = Router::new();
-
-async fn get(ctx: Context<()>) -> Result {
-    let id: u64 = ctx.must_param("id").await?.parse()?;
-    ctx.write_json(&json!({"id": id})).await
+async fn query(ctx: &mut Context) -> Result {
+    let id: u64 = ctx.must_param("id")?.parse()?;
+    ctx.write_json(&json!({"id": id}))
 }
 
-user_router.get("/:id", get);
+let user_router = Router::new().on("/:id", get(query));
 
 // include
-router.include("/user", user_router);
+let router = Router::new().include("/user", user_router);
 
-let mut app = App::new();
+let app = App::new().end(router.routes("/").unwrap());
 
-app.gate(router.routes("/")?);
+// request: /user/0 => {"id": 0}
 ```
-
-Getting `/user/0` will receive `{"id": 0}`
 
 ### Authentication
 
@@ -551,96 +512,70 @@ Roa provides two solutions for authentication.
 
 #### Cookie
 
-`roa::cookie` provides a middleware `cookie_parser` and a context extension `Cookier`.
+`roa::cookie` provides a middleware `cookie_parser` and context extensions `CookieSetter` and `CookieGetter`.
 
-> `roa::cookie` need `cookies` feature, add it to Cargo.toml:
+> `feature = "cookies"` is required.
 > 
 > ```toml
-> roa = { version = "0.4", features = ["cookies"] }
+> roa = { version = "0.5.0-rc", features = ["cookies"] }
 > ```
 > 
 
-- **Example**
+- **Get cookie**
 
 ```rust
-use roa::cookie::{cookie_parser, Cookier};
-use roa::core::{App, StatusCode};
-use roa::core::header::COOKIE;
-use async_std::task::spawn;
+use roa::cookie::cookie_parser;
+use roa::{App, Result, Context};
+use roa::preload::*;
+use roa::http::StatusCode;
+use roa::http::header::COOKIE;
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let (addr, server) = App::new()
-        .gate(cookie_parser)
-        .end(|mut ctx| async move {
-            assert_eq!("Hexilee", ctx.must_cookie("name").await?);
-            Ok(())
-        })
-        .run_local()?;
-    spawn(server);
-    let client = reqwest::Client::new();
-    let resp = client
-        .get(&format!("http://{}", addr))
-        .header(COOKIE, "name=Hexilee")
-        .send()
-        .await?;
-    assert_eq!(StatusCode::OK, resp.status());
-    Ok(())
+async fn handle(ctx: &mut Context) -> Result {
+    let optional_name = ctx.cookie("name"); // get Option<Cookie>
+    let name = ctx.must_cookie("name")?; // must get, otherwise throw 401 UNAUTHORIZED
+    unimplemented!()
 }
+
+let app = App::new()
+    .gate(cookie_parser)
+    .end(handle);
 ```
 
-You can add `use roa::cookie::Cookier` or `use roa::preload::*` to use this extension.
-
-But attention please, this method `Cookier::cookie` or `Cookier::mut_cookie` must be used in downstream of middleware `cookie_parser`, otherwise you cannot get expected cookie. 
-
-- **set_cookie**
-
-The `Cookier` extension also provide a method to set cookie.
-
-`Cookier::set_cookie` sets a cookie in pecent-encoding.
+- **Set cookie**
 
 ```rust
-use roa::cookie::{Cookier, Cookie};
-use roa::core::{App, StatusCode};
-use async_std::task::spawn;
+use roa::cookie::Cookie;
+use roa::{Context, Result};
+use roa::preload::*;
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let (addr, server) = App::new()
-        .end(|mut ctx| async move {
-            ctx.set_cookie(Cookie::new("name", "Hexi Lee")).await?;
-            Ok(())
-        })
-        .run_local()?;
-    spawn(server);
-    let resp = reqwest::get(&format!("http://{}", addr)).await?;
-    assert_eq!(StatusCode::OK, resp.status());
-    let cookie = resp.cookies().find(|cookie| cookie.name() == "name");
-    assert!(cookie.is_some());
-    assert_eq!("Hexi%20Lee", cookie.unwrap().value());
-    Ok(())
+async fn login(ctx: &mut Context) -> Result {
+    // set cookie in percent encoding
+    // name=Hexi%20Lee
+    ctx.set_cookie(Cookie::new("name", "Hexi Lee"))?;
+    unimplemented!()
 }
 ```
 
 #### JWT
 
-`roa::jwt` module provides middlewares `guard` and `guard_by` and a context extension `JwtVerifier`.
+`roa::jwt` module provides a middleware `JwtGuard` and a context extension `JwtVerifier`.
 
-> `roa::jwt` need `jwt` feature, add it to Cargo.toml:
+> `feature = "jwt"` is required.
 > 
 > ```toml
-> roa = { version = "0.4", features = ["jwt"] }
+> roa = { version = "0.5.0-rc", features = ["jwt"] }
 > ```
 > 
 
 ```rust
-use roa::core::App;
-use roa::jwt::guard;
+use roa::App;
+use roa::jwt::{guard, DecodingKey};
 
-const SECRET: &str = "123456";
+const SECRET: &[u8] = b"123456";
 
-let mut app = App::new();
-app.gate(guard(SECRET));
+let app = App::new()
+    .gate(guard(DecodingKey::from_secret(SECRET)))
+    .end("Hello, world");
 ```
 
 The `guard` function receive a secret and return a middleware to guard its downstream.
@@ -649,16 +584,16 @@ The json web token should be deliver by request header "authorization", in forma
 
 - **Get claims**
 
-You can add `use roa::jwt::JwtVerifier` or `use roa::preload::*` to use the jwt extension.
+You can add `use roa::jwt::JwtVerifier` or `use roa::preload::*` to use this context extension.
 
-But attention please, this extension must be used in downstream of `guard` or `guard_by`, otherwise you cannot get expected claims. 
+Attention please, this extension must be used in downstream of guard, otherwise you cannot get expected claims. 
 
 ```rust
-use roa::core::{Context, Result};
+use roa::{Context, Result};
 use roa::preload::*;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Deserialize)]
 struct User {
     sub: String,
     company: String,
@@ -667,100 +602,41 @@ struct User {
     name: String,
 }
 
-async fn get(ctx: Context<()>) -> Result {
-    let user: User = ctx.claims().await?;
+async fn get(ctx: &mut Context) -> Result {
+    let user: User = ctx.claims()?;
     // do something
     Ok(())
 }
 
 ```
 
-- **Full example**
+- **Configured validation**
+
+You can configure [Validation](https://docs.rs/jsonwebtoken/7.1.0/jsonwebtoken/struct.Validation.html) to set validation options.
 
 ```rust
-use roa::jwt::{guard, JwtVerifier};
-use roa::core::{App, StatusCode};
-use roa::core::header::AUTHORIZATION;
-use async_std::task::spawn;
-use jsonwebtoken::{encode, Header};
-use serde::{Deserialize, Serialize};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use roa::App;
+use roa::jwt::{JwtGuard, DecodingKey, Validation};
 
-#[derive(Debug, Serialize, Deserialize)]
-struct User {
-    sub: String,
-    company: String,
-    exp: u64,
-    id: u64,
-    name: String,
-}
+const SECRET: &[u8] = b"123456";
 
-const SECRET: &str = "123456";
+let validation = Validation {leeway: 60, ..Default::default()};
+let decoding_key = DecodingKey::from_secret(SECRET);
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut app = App::new();
-    let (addr, server) = app
-        .gate(guard(SECRET))
-        .end(move |ctx| async move {
-            let user: User = ctx.claims().await?;
-            assert_eq!(0, user.id);
-            assert_eq!("Hexilee", &user.name);
-            Ok(())
-        })
-        .run_local()?;
-    spawn(server);
-    let user = User {
-        sub: "user".to_string(),
-        company: "None".to_string(),
-        exp: (SystemTime::now() + Duration::from_secs(86400))
-            .duration_since(UNIX_EPOCH)?
-            .as_secs(), // one second ago
-        id: 0,
-        name: "Hexilee".to_string(),
-    };
-
-    let client = reqwest::Client::new();
-    let resp = client
-        .get(&format!("http://{}", addr))
-        .header(
-            AUTHORIZATION,
-            format!(
-                "Bearer {}",
-                encode(&Header::default(), &user, SECRET.as_bytes())?
-            ),
-        )
-        .send()
-        .await?;
-    assert_eq!(StatusCode::OK, resp.status());
-    Ok(())
-}
+let app = App::new()
+    .gate(JwtGuard::new(decoding_key, validation))
+    .end("Hello, world");
 ```
 
-- **Configured verification**
-
-The `guard` use a default verification config, if you want to use a custom config, use `guard_by` and `Validation`:
+The `JwtVerifier` also provides method `verify` to verify token by custom validation:
 
 ```rust
-use roa::core::App;
-use roa::jwt::{guard_by, Validation};
-
-const SECRET: &str = "123456";
-
-let mut app = App::new();
-let mut validation = Validation::default();
-validation.set_audience("admin");
-app.gate(guard_by(SECRET, validation));
-```
-
-The `JwtVerifier` also provides a method to verify token by custom validation:
-
-```rust
-use roa::core::{Context, Result};
+use roa::{Context, Result};
+use roa::jwt::Validation;
 use roa::preload::*;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Deserialize)]
 struct User {
     sub: String,
     company: String,
@@ -771,50 +647,44 @@ struct User {
 }
 
 // this endpoint can only be accessed by admin
-async fn delete_user(ctx: Context<()>) -> Result {
+async fn delete_user(ctx: &mut Context) -> Result {
     let mut validation = Validation::default();
-    validation.set_audience("admin");
-    let user: User = ctx.verify(&validation).await?;
-    // do something
-    Ok(())
+    validation.set_audience(&["admin"]);
+    let user: User = ctx.verify(&validation)?;
+    unimplemented!()
 }
 
 ```
 
-### Database
-#### diesel
-#### sled
-
-### API
-#### Restful
-#### GraphQL
-
 ### Other Useful Extensions
+
 #### Compress
 
 `roa::compress` provides a transparent content compression middleware.
 
-> `roa::compress` need `compress` feature, add it to Cargo.toml:
+> `feature = "compress"` is required.
 > 
 > ```toml
-> roa = { version = "0.4", features = ["compress"] }
+> roa = { version = "0.5.0-rc", features = ["compress"] }
 > ```
 
 ```rust
-use roa::core::App;
+use roa::App;
 use roa::compress::{Compress, Level};
 
-let mut app = App::new();
-app.gate(Compress(Level::Fastest));
+let app = App::new()
+    .gate(Compress(Level::Fastest))
+    .end("Hello, world");
 ```
-Just use it, and it will negotiate with client and compress response body automatically, supports gzip, deflate, brotli, zstd and identity.
+
+It will negotiate with client and compress response body automatically, supports gzip, deflate, brotli, zstd and identity.
 
 #### Logger
 
 The `roa::logger` provides a middleware `logger`.
 
 ```rust
-use roa::core::App;
+use roa::App;
 use roa::logger::logger;
 
 let mut app = App::new();
@@ -834,21 +704,17 @@ A middleware to deal with Cross-Origin Resource Sharing (CORS).
 
 - **Default**
 
-The default Cors middleware works well, it will use "origin" in request as value of response header "access-control-allow-origin", and set "access-control-allow-credentials" to "true".
-
-And in preflight request,
-it will set "GET,HEAD,PUT,POST,DELETE,PATCH" as value of "access-control-allow-methods",
-and set "access-control-max-age" to "86400".
+The default Cors middleware will satisfy all needs of a request.
 
 Build a default Cors middleware:
 
 ```rust
-use roa::core::App;
+use roa::App;
 use roa::cors::Cors;
 
-let default_cors = Cors::builder().build();
-let mut app = App::new();
-app.gate(default_cors);
+let app = App::new()
+    .gate(Cors::new())
+    .end("Hello, world");
 ```
 
 - **Config**
@@ -857,351 +723,118 @@ You can also configure it:
 
 ```rust
 use roa::cors::Cors;
-use roa::core::App;
-use roa::core::header::{CONTENT_DISPOSITION, AUTHORIZATION};
-use http::Method;
+use roa::http::header::{CONTENT_DISPOSITION, AUTHORIZATION, WWW_AUTHENTICATE};
+use roa::http::Method;
 
-let configured_cors = Cors::builder()
-    .allow_origin(Some("github.com".to_owned()))
+let cors = Cors::builder()
+    .allow_credentials(true)
+    .max_age(86400)
+    .allow_origin("https://github.com")
     .allow_methods(vec![Method::GET, Method::POST])
+    .allow_method(Method::PUT)
     .expose_headers(vec![CONTENT_DISPOSITION])
+    .expose_header(WWW_AUTHENTICATE)
     .allow_headers(vec![AUTHORIZATION])
-    .max_age(60)
-    .credentials(false)
+    .allow_header(CONTENT_DISPOSITION)
     .build();
-let mut app = App::new();
-app.gate(configured_cors);
-
 ```
 
 #### Forward
 
-`roa::forward` provides a context extension `Forward`, which is designed to parse `X-Forwarded-*` request headers.
+`roa::forward` provides a context extension `Forward` to parse `X-Forwarded-*` request headers.
 
 - **host**
     - If `"x-forwarded-host"` is set and valid, use it.
     - Else if `"host"` is set and valid, use it.
-    - Else throw `Err(400 BAD REQUEST)`.
 
 ```rust
-use roa::core::{Context, Result};
-use roa::forward::Forward;
+use roa::{Context, Result};
+use roa::preload::*;
 
-async fn get(ctx: Context<()>) -> Result {
-    println!("host: {}", ctx.host().await?);
+async fn get(ctx: &mut Context) -> Result {
+    if let Some(host) = ctx.host() {
+        println!("host: {}", host);
+    }
     Ok(())
 }
 ```
 
 - **client_ip**
     - If `"x-forwarded-for"` is set and valid, use the first ip.
-    - Else use the ip of `Context::remote_addr()`.
+    - Else use the ip addr of `ctx.remote_addr`.
 
 ```rust
-use roa::core::{Context, Result};
-use roa::forward::Forward;
+use roa::{Context, Result};
+use roa::preload::*;
 
-async fn get(ctx: Context<()>) -> Result {
-    println!("client ip: {}", ctx.client_ip().await);
+async fn get(ctx: &mut Context) -> Result {
+    println!("client ip: {}", ctx.client_ip());
     Ok(())
 }
 ```
 
 - **forwarded_ips**
-    - If `"x-forwarded-for"` is set and valid, use it.
-    - Else return an empty vector.
 
 ```rust
-use roa::core::{Context, Result};
+use roa::{Context, Result};
 use roa::forward::Forward;
 
 async fn get(ctx: Context<()>) -> Result {
-    println!("forwarded ips: {:?}", ctx.forwarded_ips().await);
+    println!("forwarded ips: {:?}", ctx.forwarded_ips());
     Ok(())
 }
 ```
 
 - **forwarded_proto**
 
-    - If `"x-forwarded-proto"` is not set, return None.
-    - If `"x-forwarded-proto"` is set but fails to string, return `Some(Err(400 BAD REQUEST))`.
-
 ```rust
-use roa::core::{Context, Result};
+use roa::{Context, Result};
 use roa::forward::Forward;
 
 async fn get(ctx: Context<()>) -> Result {
-    if let Some(result) = ctx.forwarded_proto().await {
-        println!("forwarded proto: {}", result?);
+    if let Some(proto) = ctx.forwarded_proto() {
+        println!("forwarded proto: {}", proto);
     }
     Ok(())
 }
 ```
 
-### Protocol
-
-WIP...
-
-#### Websocket
-#### HTTPS 
 
 ## Advanced
-
-
 
 ### Middleware
 
 All code runs in middlewares.
 
-#### Cascading
+### Database
+#### diesel
+#### tokio-postgres
 
-Like koajs, middleware suspends and passes control to "downstream" by invoking `next().await`.Then control flows back "upstream" when `next().await` returns.
+### API
+#### GraphQL
 
-The following example responds with "Hello World", however first the request flows through the x-response-time and logging middleware to mark when the request started, then continue to yield control through the response middleware. When a middleware invokes next() the function suspends and passes control to the next middleware defined.
-After there are no more middleware to execute downstream, the stack will unwind and each middleware is resumed to perform its upstream behaviour.
-
-```rust
-use roa::core::App;
-use roa::preload::*;
-use log::info;
-use std::error::Error as StdError;
-use std::time::Instant;
-
-#[async_std::main]
-async fn main() -> Result<(), Box<dyn StdError>> {
-    let mut app = App::new();
-    // logger
-    app.gate_fn(|ctx, next| async move {
-      next().await?;
-      let rt = ctx.resp().await.must_get("x-response-time")?.to_owned();
-      info!("{} {} - {}", ctx.method().await, ctx.uri().await, rt);
-      Ok(())
-    });
-
-    // x-response-time
-    app.gate_fn(|mut ctx, next| async move {
-        let start = Instant::now();
-        next().await?;
-        let ms = start.elapsed().as_millis();
-        ctx.resp_mut().await.insert("x-response-time", format!("{}ms", ms))?;
-        Ok(())
-    });
-
-    // response
-    app.end(|mut ctx| async move {
-        ctx.write_text("Hello, World").await
-    });
-
-    app.listen("127.0.0.1:8000", |addr| {
-        info!("Server is listening on {}", addr)
-    })?
-    .await?;
-    Ok(())
-}
-```
-
-#### Kinds of Middlewares
-
-There are two kinds of middlewares, the one is functional middlewares, the another is trait middlewares.
-
--  **Normal Functional Middlewares**
-
-A normal functional middleware is an object implements `Fn` trait:
-
-```rust
-use roa::core::{Context, Next, Result, State, Middleware};
-use std::future::Future;
-
-fn is_normal<S, F>(
-    middleware: impl 'static + Send + Sync + Fn(Context<S>, Next) -> F
-) -> impl Middleware<S>
-where S: State,
-      F: 'static + Send + Future<Output=Result> 
-{
-    middleware
-}
-
-is_normal(|_ctx: Context<()>, next| next());
-```
-
-Both of function pointers and closures are middlewares:
-
-```rust
-use roa::core::{Middleware, Context, Next, Result, State};
-
-fn is_middleware<S: State>(_: impl Middleware<S>) {}
-
-async fn function_ptr(_ctx: Context<()>, next: Next) -> Result {
-    next().await
-}
-
-// capture a variable to avoid matching lambda as function pointer.
-let x = 0;
-// moving is necessary to confirm closure is static.
-let closure = move |ctx: Context<()>, next: Next| async move {
-    let x = x;
-    next().await
-};
-
-is_middleware(function_ptr);
-is_middleware(closure);
-```
-
-- **Endpoints**
-
-Another kind of functional middlewares is endpoints,
-whose type is `fn<S, F>(Context<S>) -> F where F: 'static + Send + Future<Output=Result>`.
-
-Endpoints never invoke next middleware.
-
-```rust
-use roa::core::{Middleware, Context, Result, State};
-use std::future::Future;
-
-fn is_middleware<S: State>(_: impl Middleware<S>) {}
-
-async fn endpoint(_: Context<()>) -> Result {
-    Ok(())
-}
-// `fn(Context<()>) -> impl 'static + Send + Future<Output=Result>` is a function pointer
-// which returns value of a existential type.
-//
-// `fn<F>(Context<()>) -> F where F: 'static + Send + Future<Output=Result>` is a template.
-//
-// They are different!
-//
-// is_middleware(endpoint); compile fails!
-
-fn to_middleware<F>(middleware: fn(Context<()>) -> F) -> impl Middleware<()>
-where F: 'static + Send + Future<Output=Result> {
-    middleware
-}
-
-is_middleware(to_middleware(endpoint))
-```
-
-- **Trait Middlewares**
-
-A trait middleware is an object implementing trait `Middleware`.
-
-```rust
-use roa::core::{State, Middleware, async_trait, Context, Next, Result};
-use async_std::sync::Arc;
-use std::time::Instant;
-
-fn is_middleware(_: impl Middleware<()>) {}
-
-struct Logger;
-
-#[async_trait]
-impl <S: State> Middleware<S> for Logger {
-    async fn handle(self:Arc<Self>, ctx: Context<S>, next: Next) -> Result {
-        let start = Instant::now();
-        let result = next().await;
-        println!("time elapsed: {}ms", start.elapsed().as_millis());
-        result
-    }
-}
-
-is_middleware(Logger);
-```
-
-#### Error Handling
-
-You can catch or straightly throw out an error returned by next.
-
-```rust
-use roa::core::{App, throw, StatusCode};
-use async_std::task::spawn;
-use log::info;
-
-#[async_std::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    App::new()
-        .gate_fn(|ctx, next| async move {
-            // catch
-            if let Err(err) = next().await {
-                // teapot is ok
-                if err.status_code != StatusCode::IM_A_TEAPOT {
-                    return Err(err)
-                }
-            }
-            Ok(())
-        })
-        .gate_fn(|ctx, next| async move {
-            next().await?; // just throw
-            unreachable!()
-        })
-        .end(|_ctx| async move {
-            throw!(StatusCode::IM_A_TEAPOT, "I'm a teapot!")
-        })
-        .listen("127.0.0.1:8000", |addr| {
-            info!("Server is listening on {}", addr)
-        })?
-        .await?;
-    Ok(())
-}
-```
-
-- **error_handler**
-
-App has an error_handler to handle error thrown by the top middleware.
-This is the error_handler:
-
-```rust
-use roa::core::{Context, Error, Result, Model, ErrorKind};
-pub async fn error_handler<M: Model>(mut context: Context<M>, err: Error) -> Result {
-    // set status code to err.status_code.
-    context.resp_mut().await.status = err.status_code;
-    if err.expose {
-        // write err.message to response body if err.expose.
-        context.resp_mut().await.write_str(&err.message);
-    }
-    if err.kind == ErrorKind::ServerError {
-        // thrown to hyper
-        Err(err)
-    } else {
-        // caught
-        Ok(())
-    }
-}
-```
-
-Errors thrown by this error_handler will be handled by hyper.
-
-###
-
-### Context
-
-#### Deadlock
-
-Storage, state, request and response are all guarded by a `RwLock`. In `Roa v0.4`, deadlock can be avoided in many cases, because only the `&mut Context` can get `RwLockWriteGuard`
-
-#### Deref Body
-
-### Router
-#### Match Priority
-#### Stateful Endpoint
-
-### Body
-
-#### Writing Performance
+### Protocol
+#### Websocket
+#### HTTPS 
 
 ### Runtime
 
-#### Graceful Shutdown
+### Graceful Shutdown
 
 Roa app runs on `hyper::Server`, which supports graceful shutdown.
 
 ```rust,no_run
-use roa::core::App;
+use roa::App;
+use roa::preload::*;
 use futures::channel::oneshot;
+use std::error::Error;
 
 #[async_std::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+async fn main() -> Result<(), Box<dyn Error>> {
     // Prepare some signal for when the server should start shutting down...
     let (tx, rx) = oneshot::channel::<()>();
     let server = App::new()
+        .end("Hello, world")
         .listen("127.0.0.1:8000", |addr| {
             println!("Server is listening on {}", addr)
         })?
@@ -1209,7 +842,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             rx.await.ok();
         });
     // Await the `server` receiving the signal...
-    server.await;
+    server.await?;
     
     // And later, trigger the signal by calling `tx.send(())`.
     let _ = tx.send(());

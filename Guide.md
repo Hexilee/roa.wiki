@@ -13,18 +13,14 @@ async-std = { version = "1.5", features = ["attributes"] }
 ```rust,no_run
 // main.rs
 
-use roa::{App, Context, Result};
+use roa::App;
 use roa::preload::*;
 use std::error::Error;
 use std::result::Result as StdResult;
 
-async fn hello(ctx: &mut Context) -> Result {
-    Ok(ctx.write("Hello, World"))
-}
-
 #[async_std::main]
 async fn main() -> StdResult<(), Box<dyn Error>> {
-    let app = App::new(()).end(hello);
+    let app = App::new().end("Hello, World");
     app.listen("127.0.0.1:8000", |addr| {
         println!("Server is listening on {}", addr)
     })?
@@ -39,7 +35,7 @@ Now we build a hello world application. Execute `cargo run`, then `curl 127.0.0.
 Hello, World
 ```
 
-It works! Then, what's the next step?
+It works!
 
 ### Add a data transfer object.
 
@@ -76,7 +72,7 @@ async fn hello(ctx: &mut Context) -> Result {
 
 #[async_std::main]
 async fn main() -> StdResult<(), Box<dyn Error>> {
-    let app = App::new(()).end(hello);
+    let app = App::new().end(hello);
     app.listen("127.0.0.1:8000", |addr| {
         println!("Server is listening on {}", addr)
     })?
@@ -120,7 +116,7 @@ async fn hello(ctx: &mut Context) -> Result {
 
 #[async_std::main]
 async fn main() -> StdResult<(), Box<dyn Error>> {
-    let app = App::new(()).end(hello);
+    let app = App::new().end(hello);
     app.listen("127.0.0.1:8000", |addr| {
         println!("Server is listening on {}", addr)
     })?
@@ -190,7 +186,7 @@ async fn main() -> StdResult<(), Box<dyn Error>> {
     let router = Router::new()
     	.on("/", post(create_user))
     	.on("/:id", get(get_user));
-    let app = App::new(()).end(router.routes("/user")?);
+    let app = App::new().end(router.routes("/user")?);
     app.listen("127.0.0.1:8000", |addr| {
         println!("Server is listening on {}", addr)
     })?
@@ -353,7 +349,7 @@ async fn delete_user(ctx: &mut Context<Database>) -> Result {
     unimplemented!()    
 }
 
-let app = App::new(Database::new());
+let app = App::state(Database::new());
 ```
 
 Each time a new context would be constructed, the `app.state` will be cloned and delivered in context.
@@ -492,7 +488,7 @@ async fn main() -> StdResult<(), Box<dyn std::error::Error>> {
     let router = Router::new()
         .on("/", post(create_user))
         .on("/:id", get(get_user).put(update_user).delete(delete_user));
-    let app = App::new(Database::new()).end(router.routes("/user")?);
+    let app = App::state(Database::new()).end(router.routes("/user")?);
     app.listen("127.0.0.1:8000", |addr| {
         println!("Server is listening on {}", addr)
     })?
